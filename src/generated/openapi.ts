@@ -380,6 +380,10 @@ export interface paths {
          *     LoRA weights are uploaded as `application/octet-stream` (a `.safetensors`
          *     file, up to 2 GiB; the ticket stays valid for 2 hours); commit checks that it
          *     is a complete safetensors file, and the returned URI goes in `loras[].path`.
+         *     3D models for retexture, rig, animate and convert endpoints (`mesh_url`) are uploaded as `model/gltf-binary`
+         *     (.glb), `model/x-fbx` (binary .fbx), `model/obj` (.obj) or `model/stl` (.stl), up to
+         *     90 MiB; commit checks the file header (a .glb must also be complete). The JSON form
+         *     of glTF (.gltf) is not accepted; export it as .glb.
          *     After PUT, call the file commit endpoint and use its spicy:// URI in task input.
          */
         post: operations["createUploadUrl"];
@@ -436,6 +440,76 @@ export interface paths {
          *     `loras[].path` directly, without importing.
          */
         post: operations["importLoraFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workflows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List managed preset workflows
+         * @description Returns the catalog of official managed preset workflows, including each
+         *     preset's input JSON Schema, public step models, and step-by-step billing
+         *     summary.
+         */
+        get: operations["listWorkflows"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workflows/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a managed preset workflow run
+         * @description Validates the preset and input, then creates the first step as a standard
+         *     generation task using the account's normal balance, budget, API-key model
+         *     permissions, and idempotency checks. Subsequent steps are created only
+         *     after the previous step succeeds with ready platform-stored outputs;
+         *     unexecuted steps are never charged and failed steps are refunded
+         *     automatically.
+         */
+        post: operations["runWorkflow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workflows/{workflowId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get managed workflow run status and advance pending steps
+         * @description Returns per-step task identifiers, states, costs, and final outputs for a
+         *     workflow run created by this API key. When the active step succeeds with
+         *     ready platform-stored outputs, the server idempotently creates the next
+         *     step task using standard task admission and billing.
+         */
+        get: operations["getWorkflowRun"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -842,6 +916,95 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/images/generations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate images (OpenAI Images API)
+         * @description Synchronous: the request waits for the image and returns an OpenAI `ImagesResponse`,
+         *     never a pending status. It uses the normal task admission, idempotency, pricing,
+         *     settlement and refund pipeline, so a failed generation is not charged. Slow
+         *     generations keep the connection open with leading JSON whitespace after 30
+         *     seconds (`X-Spicy-Keepalive: 1`); after that, a failure is written as an OpenAI
+         *     error object in the 200 body. If the image is not ready within the model's task
+         *     timeout (capped at 10 minutes), the response is a `timeout` error and the task
+         *     keeps running: retry with the same Idempotency-Key, or read X-Spicy-Task-Id with
+         *     GET /api/v1/jobs/recordInfo. A retry with the same key never creates a second task.
+         *
+         *     `model` accepts an image endpoint ID or a model family ID; a family resolves to its
+         *     text-to-image endpoint. `size` is translated into the parameters the model declares
+         *     (aspect ratio, resolution tier, pixel size or width and height); the nearest
+         *     supported tier is used and listed in `X-Spicy-Adjusted-Params`. Presentation
+         *     hints the model does not declare (`quality`, `style`, `output_format`,
+         *     `moderation`, `output_compression`, `user`) are ignored and listed in
+         *     `X-Spicy-Ignored-Params`. Requests the model cannot honour (`n` above 1 without
+         *     multi-image support, a transparent background, a mask, `stream`) return 400
+         *     before any charge. `url` results are short-lived signed links (about 20 minutes)
+         *     to our own storage; `b64_json` returns the bytes inline.
+         */
+        post: operations["createImage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/images/edits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Edit images (OpenAI Images API)
+         * @description Synchronous: the request waits for the image and returns an OpenAI `ImagesResponse`,
+         *     never a pending status. It uses the normal task admission, idempotency, pricing,
+         *     settlement and refund pipeline, so a failed generation is not charged. Slow
+         *     generations keep the connection open with leading JSON whitespace after 30
+         *     seconds (`X-Spicy-Keepalive: 1`); after that, a failure is written as an OpenAI
+         *     error object in the 200 body. If the image is not ready within the model's task
+         *     timeout (capped at 10 minutes), the response is a `timeout` error and the task
+         *     keeps running: retry with the same Idempotency-Key, or read X-Spicy-Task-Id with
+         *     GET /api/v1/jobs/recordInfo. A retry with the same key never creates a second task.
+         *
+         *     `model` accepts an image endpoint ID or a model family ID; a family resolves to its
+         *     image editing endpoint. `size` is translated into the parameters the model declares
+         *     (aspect ratio, resolution tier, pixel size or width and height); the nearest
+         *     supported tier is used and listed in `X-Spicy-Adjusted-Params`. Presentation
+         *     hints the model does not declare (`quality`, `style`, `output_format`,
+         *     `moderation`, `output_compression`, `user`) are ignored and listed in
+         *     `X-Spicy-Ignored-Params`. Requests the model cannot honour (`n` above 1 without
+         *     multi-image support, a transparent background, a mask, `stream`) return 400
+         *     before any charge. `url` results are short-lived signed links (about 20 minutes)
+         *     to our own storage; `b64_json` returns the bytes inline.
+         *
+         *     Input images go in `images` as `{ "image_url": "<https link or data:image URL>" }`
+         *     objects (bare strings are also accepted). `file_id` is not supported. The
+         *     multipart form sent by OpenAI SDKs (`image`, `image[]`, `mask` files) is accepted
+         *     too: up to 16 images of 10 MB each (JPEG, PNG, WebP or GIF). A JSON request body is
+         *     limited to 2 MB, so inline `data:` images in JSON stay at 1 MB each.
+         *
+         *     When `output_format` is omitted (or `auto`) and the model lets you choose one, the
+         *     output follows the format of the first input image (JPEG in, JPEG out) and this is
+         *     listed in `X-Spicy-Adjusted-Params`. The `output_format` field of the response
+         *     always states the actual format.
+         */
+        post: operations["createImageEdit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/embeddings": {
         parameters: {
             query?: never;
@@ -1072,6 +1235,34 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        OpenAIImagesResponse: {
+            /** @description Unix seconds. */
+            created: number;
+            data: {
+                /** @description Short-lived signed link to our storage (response_format=url). */
+                url?: string;
+                /** @description Base64 image bytes (response_format=b64_json). */
+                b64_json?: string;
+            }[];
+            /** @description png, jpeg, webp, gif or svg, from the stored file. */
+            output_format?: string;
+            /** @description WIDTHxHEIGHT of the first image when known. */
+            size?: string;
+            /**
+             * @description SpicyAPI extension (OpenAI SDKs ignore unknown fields). Repeats the X-Spicy-Task-Id,
+             *     X-Spicy-Adjusted-Params and X-Spicy-Ignored-Params headers for clients that only
+             *     read the body, plus the final charge.
+             */
+            spicy?: {
+                task_id: string;
+                /** @description Final charge in USD as a decimal string (the task is settled before the response is written). */
+                cost: string;
+                /** @description Parameters translated to what the model accepts, for example resolution=2k. */
+                adjusted_params: string[];
+                /** @description Parameters the model does not support and that were ignored. */
+                ignored_params: string[];
+            };
+        };
         FundingGrantItem: {
             id: string;
             name: string;
@@ -1130,7 +1321,7 @@ export interface components {
              * @description Business code. `40003`: an uploaded file's actual size, media type or signature does not match its upload ticket (file commit). `40004`: the request is valid but no deployment can serve this exact parameter combination; change the named parameter and retry. `503`: a dependency is temporarily unavailable (for example a list or usage query timed out, or inline image storage failed); honour `Retry-After` when present. `50301`: the model has no usable deployment or effective price right now. `50302`: a synchronous generation (streaming) failed upstream and the charge was refunded. Retry with a **new** `Idempotency-Key` — the original key replays the same failure, so a transport-level retry that keeps the key can never succeed. `40301`: this key is not allowed to call this model — check the key's model restrictions in the Console. `40302`: the caller's address is not in this key's IP allow-list. `40303`: the request comes from a region this service is not offered in; the message deliberately does not state how that is determined, and neither does this description. `40310`: the account has not verified its email address yet, so it cannot run models. Open the verification link that was emailed at sign-up, or send a new one from the Console; the key starts working as soon as the address is verified, with no change on your side.
              * @enum {integer}
              */
-            code?: 400 | 40003 | 40004 | 401 | 40201 | 40202 | 403 | 40301 | 40302 | 40303 | 40310 | 404 | 409 | 40901 | 413 | 429 | 500 | 503 | 50301 | 50302;
+            code?: 400 | 40003 | 40004 | 401 | 40201 | 40202 | 403 | 40301 | 40302 | 40303 | 40310 | 404 | 409 | 40901 | 413 | 429 | 42901 | 500 | 503 | 50301 | 50302;
             /** @description Human-readable explanation, English unless `Accept-Language` or the account's API error language selects another supported language. Never parse it; branch on `code`. */
             msg?: string;
             /** @description Present only when the failure carries a machine-readable reason; otherwise absent. `code`, the HTTP status and `msg` are the same with or without it. `asset_library_locked` (400): the asset library opens after the first top-up. `asset_library_full` (400): the allowance is full. `asset_file_too_large` (400): the file is above the plan's per-file limit. `asset_daily_limit` (429): the daily number of new assets is reached; honour `Retry-After`. `asset_storage_full` (503): storage is full across the platform. `asset_permission_denied` (403): the caller's team role does not allow this change. `asset_workspace_forbidden` (403): this key or workspace cannot reach that library. New values may be added; treat unknown values like an absent reason. */
@@ -1257,9 +1448,42 @@ export interface components {
                 }[];
             };
             transcript?: components["schemas"]["TaskTranscript"];
+            decision?: components["schemas"]["TaskDecision"];
             assets?: components["schemas"]["TaskOutputAsset"][];
         } & {
             [key: string]: unknown;
+        };
+        /** @description Result of a decision endpoint: one typed answer per question, keyed by the question names sent in `questions`. Erased together with the rest of the task output on the prompt-retention schedule. */
+        TaskDecision: {
+            /** @description Measured input token count; the only billed quantity. */
+            inputTokens: number;
+            answers: {
+                [key: string]: {
+                    /** @enum {string} */
+                    type: "noul" | "choice" | "score" | "box";
+                    /** @description noul only: probability that the answer is yes. */
+                    noul?: number;
+                    /** @description choice only: the option with the highest probability. */
+                    choice?: string;
+                    /** @description score only: probability-weighted level, counted from 0; may fall between levels. */
+                    score?: number;
+                    /** @description choice, score and box: confidence from 0 to 1. */
+                    confidence?: number | null;
+                    /** @description choice and score: probability of each option or level. */
+                    probabilities?: {
+                        [key: string]: number;
+                    };
+                    /** @description score only: each level index mapped to the criteria text you sent. */
+                    legend?: Record<string, never>;
+                    /** @description box only: edges as fractions of the image height and width. */
+                    box?: {
+                        top?: number;
+                        bottom?: number;
+                        left?: number;
+                        right?: number;
+                    };
+                };
+            };
         };
         /** @description Structured transcription result, present only on speech-to-text endpoints that return it. `text` above stays the plain transcript; this object adds timing and language details. Erased together with the rest of the task output on the prompt-retention schedule. */
         TaskTranscript: {
@@ -1317,8 +1541,10 @@ export interface components {
             durationSeconds?: number;
             /** Format: int64 */
             bytes?: number;
-            /** @description What the asset is: `video`, `image`, `audio` or a model-specific role. Video extend endpoints that join the source clip to the new footage return two assets in a fixed order: the joined clip first (`video`), then the newly generated part on its own (`segment`). Endpoints that return only the new part have no `segment` asset. Video translation endpoints return the dubbed clip (`video`); endpoints that also produce a subtitle file of the translated speech add it as a second asset (`subtitle`, `mime` `application/x-subrip`, an `.srt` file), kept for the same retention period as the video. Image to 3D and text to 3D endpoints return one `mesh` asset: a binary glTF file (`mime` `model/gltf-binary`, a `.glb` file with its textures embedded). The download is served as `application/octet-stream`. Vector endpoints (text to SVG, image to SVG) return `image` assets with `mime` `image/svg+xml` (an `.svg` file built from paths). Scripts, event handlers, external references and embedded bitmaps are removed or rejected before delivery, and the file is served as an attachment. */
+            /** @description What the asset is: `video`, `image`, `audio` or a model-specific role. Video extend endpoints that join the source clip to the new footage return two assets in a fixed order: the joined clip first (`video`), then the newly generated part on its own (`segment`). Endpoints that return only the new part have no `segment` asset. Video translation endpoints return the dubbed clip (`video`); endpoints that also produce a subtitle file of the translated speech add it as a second asset (`subtitle`, `mime` `application/x-subrip`, an `.srt` file), kept for the same retention period as the video. Image to 3D, text to 3D and retexture endpoints return one `mesh` asset: a binary glTF file (`mime` `model/gltf-binary`, a `.glb` file with its textures embedded). The download is served as `application/octet-stream`. Rig, animate and convert endpoints also return one `mesh` asset, in the format chosen by `output_format`: `.glb` (`model/gltf-binary`), binary `.fbx` (`model/x-fbx`) or, for convert, binary `.stl` (`model/stl`, geometry only). Rigged and animated files carry the skeleton and one named animation clip per requested motion. Vector endpoints (text to SVG, image to SVG) return `image` assets with `mime` `image/svg+xml` (an `.svg` file built from paths). Scripts, event handlers, external references and embedded bitmaps are removed or rejected before delivery, and the file is served as an attachment. */
             role?: string;
+            /** @description Present only on stem separation results (`audio-separation`): which part of the song this track holds, such as `vocals`, `background`, `instrumental`, `drums`, `bass`, `guitar`, `keyboard`, `backing_vocals` or `other`. Single-part extraction returns `target` (the part you asked for) and `residual` (everything else). Which names come back depends on the model and mode; treat the set as open. */
+            stem?: string;
             nsfw?: boolean;
             pending?: boolean;
             unavailable?: boolean;
@@ -1538,7 +1764,7 @@ export interface components {
             provider: string;
             /** @enum {string} */
             modality: "image" | "video" | "audio" | "text";
-            /** @description The internal task classification of this one endpoint. Always exactly one element, and it is not always the suffix of `model`: image editing endpoints are published as `.../edit` but classified as `image-to-image`, because renaming the call did not reclassify the work. Use `model` to call, and `tasks[0]` only to group or filter. Other values match their suffix: `text-to-image`, `text-to-video`, `image-to-video`, `reference-to-video`, `video-edit`, `video-extend`, `video-analyze`, `character-animation`, `talking-avatar`, `lip-sync`, `video-to-audio` (returns the same video with a generated sound track), `frame-interpolation` (returns the same video at twice its frame rate, same length and audio), `video-translate` (returns the same video dubbed into another language; some models also re-sync the lips or add a subtitle file as a `subtitle` asset), `layer-decomposition` (returns a base image plus transparent layers, see `TaskOutputAsset.layer`), `image-to-3d` (returns one textured 3D mesh as a binary glTF `.glb` file, asset role `mesh`), `text-to-3d` (the same output, generated from a text prompt), `speech-to-text`, `realtime`, `realtime-transcription`, `audio-to-audio` (returns one processed audio track, for example a speech recording with the noise removed), `chat`. New values appear as models are added, so treat the set as open. */
+            /** @description The internal task classification of this one endpoint. Always exactly one element, and it is not always the suffix of `model`: image editing endpoints are published as `.../edit` but classified as `image-to-image`, because renaming the call did not reclassify the work. Use `model` to call, and `tasks[0]` only to group or filter. Other values match their suffix: `text-to-image`, `text-to-video`, `image-to-video`, `reference-to-video`, `video-edit`, `video-extend`, `video-analyze`, `character-animation`, `talking-avatar`, `audio-to-video` (generates a video synchronized to an input audio clip such as speech, singing or music, with an optional first-frame image), `lip-sync`, `video-to-audio` (returns the same video with a generated sound track), `frame-interpolation` (returns the same video at twice its frame rate, same length and audio), `video-translate` (returns the same video dubbed into another language; some models also re-sync the lips or add a subtitle file as a `subtitle` asset), `layer-decomposition` (returns a base image plus transparent layers, see `TaskOutputAsset.layer`), `image-to-3d` (returns one textured 3D mesh as a binary glTF `.glb` file, asset role `mesh`), `text-to-3d` (the same output, generated from a text prompt), `retexture` (takes an existing 3D model in `mesh_url` plus reference images and returns the same mesh with new textures as a `.glb`, asset role `mesh`), `rig` (adds a skeleton to an existing 3D model in `mesh_url`; returns `.glb` or `.fbx`, asset role `mesh`), `animate` (rigs the model and applies preset motions from `animations`, one named clip per motion), `convert` (rewrites an existing 3D model as `.glb`, `.fbx` or `.stl`, keeping skeleton and animation), `speech-to-text`, `realtime`, `realtime-transcription`, `audio-to-audio` (returns one processed audio track, for example a speech recording with the noise removed), `audio-separation` (splits a mixed song in `audio_url` into parallel `audio` assets, each labelled with `TaskOutputAsset.stem`), `audio-cover` (re-arranges and re-sings the song in `audio_url` in the style described by the prompt, keeping its melody; returns new full songs), `audio-extend` (keeps the song in `audio_url` up to `extend_at_seconds` and writes new music after it; each returned song is the whole extended track), `audio-inpaint` (regenerates only the section between `start_seconds` and `end_seconds`, singing `lyrics` there while `full_lyrics` carries the whole song's words, and returns the whole song), `chat`. New values appear as models are added, so treat the set as open. */
             tasks: string[];
             async: boolean;
             /** @description Informational model-creator capability metadata only. It does not participate in authorization, availability decisions, or request rejection. */
@@ -1571,7 +1797,7 @@ export interface components {
             /** @enum {string} */
             availability: "planned" | "available" | "preview" | "maintenance";
             /** @description Closed capability and licensing vocabulary; clients should ignore unknown future IDs. */
-            badges: ("commercial_use" | "no_watermark" | "commercial_restricted" | "reference_input" | "audio_output" | "streaming" | "fast_tier" | "high_resolution" | "long_context" | "mature_capable" | "policy_unrestricted" | "policy_borderline")[];
+            badges: ("commercial_use" | "no_watermark" | "commercial_restricted" | "reference_input" | "audio_output" | "streaming" | "fast_tier" | "high_resolution" | "long_context" | "mature_capable" | "policy_unrestricted" | "policy_borderline" | "unmoderated_coming_soon")[];
             /** @description Curated model identifiers suitable for alternatives or workflow steps. */
             relatedModels: string[];
             /** @description Inputs validated against this model's current input schema. */
@@ -1712,8 +1938,8 @@ export interface components {
         };
         UploadURLRequest: {
             /** @enum {string} */
-            contentType: "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "video/mp4" | "video/webm" | "audio/mpeg" | "audio/wav" | "application/pdf" | "application/msword" | "application/vnd.openxmlformats-officedocument.wordprocessingml.document" | "application/vnd.ms-excel" | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" | "application/vnd.ms-powerpoint" | "application/vnd.openxmlformats-officedocument.presentationml.presentation" | "application/vnd.apple.keynote" | "application/vnd.apple.pages" | "application/vnd.apple.numbers" | "text/plain" | "text/markdown" | "application/octet-stream";
-            /** @description Images are limited to 10 MiB; supported audio/video and documents to 90 MiB; LoRA weights (application/octet-stream, a .safetensors file) to 2 GiB. */
+            contentType: "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "video/mp4" | "video/webm" | "audio/mpeg" | "audio/wav" | "application/pdf" | "application/msword" | "application/vnd.openxmlformats-officedocument.wordprocessingml.document" | "application/vnd.ms-excel" | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" | "application/vnd.ms-powerpoint" | "application/vnd.openxmlformats-officedocument.presentationml.presentation" | "application/vnd.apple.keynote" | "application/vnd.apple.pages" | "application/vnd.apple.numbers" | "text/plain" | "text/markdown" | "application/octet-stream" | "model/gltf-binary" | "model/x-fbx" | "model/obj" | "model/stl";
+            /** @description Images are limited to 10 MiB; supported audio/video, documents and 3D models to 90 MiB; LoRA weights (application/octet-stream, a .safetensors file) to 2 GiB. */
             bytes: number;
         };
         UploadURLResponse: {
@@ -1744,7 +1970,7 @@ export interface components {
             status: "ready";
             bytes: number;
             /** @enum {string} */
-            contentType: "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "video/mp4" | "video/webm" | "audio/mpeg" | "audio/wav" | "application/pdf" | "application/msword" | "application/vnd.openxmlformats-officedocument.wordprocessingml.document" | "application/vnd.ms-excel" | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" | "application/vnd.ms-powerpoint" | "application/vnd.openxmlformats-officedocument.presentationml.presentation" | "application/vnd.apple.keynote" | "application/vnd.apple.pages" | "application/vnd.apple.numbers" | "text/plain" | "text/markdown";
+            contentType: "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "video/mp4" | "video/webm" | "audio/mpeg" | "audio/wav" | "application/pdf" | "application/msword" | "application/vnd.openxmlformats-officedocument.wordprocessingml.document" | "application/vnd.ms-excel" | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" | "application/vnd.ms-powerpoint" | "application/vnd.openxmlformats-officedocument.presentationml.presentation" | "application/vnd.apple.keynote" | "application/vnd.apple.pages" | "application/vnd.apple.numbers" | "text/plain" | "text/markdown" | "model/gltf-binary" | "model/x-fbx" | "model/obj" | "model/stl";
             sha256: string;
             uri: string;
             /** Format: date-time */
@@ -1761,6 +1987,83 @@ export interface components {
             msg?: "success";
             data: components["schemas"]["FileCommitResponse"];
         };
+        WorkflowStepSpec: {
+            index: number;
+            key: string;
+            title: string;
+            description: string;
+            model: string;
+        };
+        WorkflowPreset: {
+            /** @enum {string} */
+            id: "image-to-video-hd" | "image-to-4k-upscale" | "video-extend-hd";
+            name: string;
+            description: string;
+            category: string;
+            billingSummary: string;
+            inputSchema: Record<string, never>;
+            steps: components["schemas"]["WorkflowStepSpec"][];
+        };
+        WorkflowListResponse: {
+            items: components["schemas"]["WorkflowPreset"][];
+        };
+        WorkflowRunRequest: {
+            /** @enum {string} */
+            preset: "image-to-video-hd" | "image-to-4k-upscale" | "video-extend-hd";
+            input: Record<string, never>;
+        };
+        WorkflowStepState: {
+            index: number;
+            key: string;
+            title: string;
+            model: string;
+            /** @enum {string} */
+            state: "pending" | "queued" | "running" | "succeeded" | "failed" | "expired" | "canceled" | "skipped";
+            taskId?: string;
+            estimatedCost?: string;
+            actualCost?: string;
+            settled: boolean;
+            errorCode?: string;
+            errorMessage?: string;
+            output?: Record<string, never>;
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            completedAt?: string;
+        };
+        WorkflowRunResponse: {
+            workflowId: string;
+            preset: string;
+            /** @enum {string} */
+            state: "queued" | "running" | "succeeded" | "failed";
+            currentStep: number;
+            totalSteps: number;
+            totalCost: string;
+            errorCode?: string;
+            errorMessage?: string;
+            steps: components["schemas"]["WorkflowStepState"][];
+            output?: Record<string, never>;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** Format: date-time */
+            completedAt?: string;
+        };
+        WorkflowListEnvelope: components["schemas"]["EnvelopeBase"] & {
+            /** @constant */
+            code?: 200;
+            /** @constant */
+            msg?: "success";
+            data: components["schemas"]["WorkflowListResponse"];
+        };
+        WorkflowRunEnvelope: components["schemas"]["EnvelopeBase"] & {
+            /** @constant */
+            code?: 200;
+            /** @constant */
+            msg?: "success";
+            data: components["schemas"]["WorkflowRunResponse"];
+        };
         LoraImportRequest: {
             /** @description Hugging Face repo id (owner/repo), a Hugging Face repo or file page, or a direct https link to a .safetensors file. */
             url: string;
@@ -1771,11 +2074,15 @@ export interface components {
             taskId: string;
             /** @description Optional output key; empty selects the first output. */
             key?: string;
+            /** @description When true */
+            download?: boolean;
         };
         DownloadURLResponse: {
             key: string;
             /** Format: uri */
             url: string;
+            /** @description Attachment filename included in Content-Disposition when requested with download=true. */
+            filename?: string;
             /** Format: date-time */
             expiresAt: string;
         };
@@ -1850,6 +2157,11 @@ export interface components {
             /** @description Empty while the character has no images. */
             coverAssetId: string;
             cover: components["schemas"]["Asset"] | null;
+            /** @description Optional audio asset id bound as the character's voice sample. */
+            voiceAssetId?: string;
+            voiceAsset?: components["schemas"]["Asset"];
+            /** @description Optional preset voice name bound as the character's voice. */
+            voicePresetId?: string;
             /** @description The character's images in order. */
             assets: components["schemas"]["Asset"][];
             count: number;
@@ -2333,7 +2645,7 @@ export interface components {
                 "application/json": components["schemas"]["ErrorEnvelope"];
             };
         };
-        /** @description Account-level request limit exceeded. */
+        /** @description Account-level limit exceeded. Code `429`: too many requests in a short time. Code `42901`: the account already has its maximum number of media tasks running; no task was created and nothing was held. Wait for a running task to finish and retry after `Retry-After`. */
         RateLimited: {
             headers: {
                 "X-RateLimit-Limit": components["headers"]["RateLimitLimit"];
@@ -2962,6 +3274,99 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
+    listWorkflows: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Managed preset workflows catalog. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowListEnvelope"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["ServerError"];
+        };
+    };
+    runWorkflow: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Stable key for one logical task submission; retained for 24 hours per account and bound to both the submitting API key and normalized request fingerprint. A sibling key receives 409 without the original task ID. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Workflow accepted and first step queued. */
+            202: {
+                headers: {
+                    /** @description Relative URL to poll workflow progress and advance subsequent steps. */
+                    Location?: string;
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowRunEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            402: components["responses"]["PaymentRequired"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["ServerError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getWorkflowRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflowId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current workflow state and step records. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowRunEnvelope"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["ServerError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
     createDownloadUrl: {
         parameters: {
             query?: never;
@@ -3398,6 +3803,161 @@ export interface operations {
             400: components["responses"]["OpenAIError"];
             401: components["responses"]["OpenAIError"];
             429: components["responses"]["OpenAIError"];
+            503: components["responses"]["OpenAIError"];
+        };
+    };
+    createImage: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Stable key for one logical task submission; retained for 24 hours per account and bound to both the submitting API key and normalized request fingerprint. A sibling key receives 409 without the original task ID. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Image endpoint ID or model family ID. */
+                    model: string;
+                    prompt: string;
+                    /**
+                     * @description Values above 1 need a model with multi-image output.
+                     * @default 1
+                     */
+                    n?: number;
+                    /** @description WIDTHxHEIGHT (for example 1024x1024) or auto. */
+                    size?: string;
+                    quality?: string;
+                    style?: string;
+                    /** @enum {string} */
+                    background?: "auto" | "transparent" | "opaque";
+                    output_format?: string;
+                    output_compression?: number;
+                    moderation?: string;
+                    /**
+                     * @default url
+                     * @enum {string}
+                     */
+                    response_format?: "url" | "b64_json";
+                    /**
+                     * @description Streaming is not supported.
+                     * @enum {boolean}
+                     */
+                    stream?: false;
+                    /** @enum {integer} */
+                    partial_images?: 0;
+                    /** @description Accepted for SDK compatibility; not forwarded. */
+                    user?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OpenAI ImagesResponse. */
+            200: {
+                headers: {
+                    "X-Spicy-Task-Id": components["headers"]["SpicyTaskId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenAIImagesResponse"];
+                };
+            };
+            400: components["responses"]["OpenAIError"];
+            401: components["responses"]["OpenAIError"];
+            402: components["responses"]["OpenAIError"];
+            429: components["responses"]["OpenAIError"];
+            502: components["responses"]["OpenAIError"];
+            503: components["responses"]["OpenAIError"];
+        };
+    };
+    createImageEdit: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Stable key for one logical task submission; retained for 24 hours per account and bound to both the submitting API key and normalized request fingerprint. A sibling key receives 409 without the original task ID. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Image endpoint ID or model family ID. */
+                    model: string;
+                    prompt: string;
+                    /**
+                     * @description Values above 1 need a model with multi-image output.
+                     * @default 1
+                     */
+                    n?: number;
+                    /** @description WIDTHxHEIGHT (for example 1024x1024) or auto. */
+                    size?: string;
+                    quality?: string;
+                    style?: string;
+                    /** @enum {string} */
+                    background?: "auto" | "transparent" | "opaque";
+                    output_format?: string;
+                    output_compression?: number;
+                    moderation?: string;
+                    /**
+                     * @default url
+                     * @enum {string}
+                     */
+                    response_format?: "url" | "b64_json";
+                    /**
+                     * @description Streaming is not supported.
+                     * @enum {boolean}
+                     */
+                    stream?: false;
+                    /** @enum {integer} */
+                    partial_images?: 0;
+                    /** @description Accepted for SDK compatibility; not forwarded. */
+                    user?: string;
+                    images: (string | {
+                        image_url: string;
+                    })[];
+                    mask?: string | {
+                        image_url: string;
+                    };
+                    /** @description Accepted for SDK compatibility; ignored. */
+                    input_fidelity?: string;
+                };
+                "multipart/form-data": {
+                    model: string;
+                    prompt: string;
+                    /**
+                     * Format: binary
+                     * @description One or more files (image or image[]), up to 16 files of 10 MB each.
+                     */
+                    image: string;
+                    /** Format: binary */
+                    mask?: string;
+                    n?: number;
+                    size?: string;
+                    /** @enum {string} */
+                    response_format?: "url" | "b64_json";
+                };
+            };
+        };
+        responses: {
+            /** @description OpenAI ImagesResponse. */
+            200: {
+                headers: {
+                    "X-Spicy-Task-Id": components["headers"]["SpicyTaskId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenAIImagesResponse"];
+                };
+            };
+            400: components["responses"]["OpenAIError"];
+            401: components["responses"]["OpenAIError"];
+            402: components["responses"]["OpenAIError"];
+            429: components["responses"]["OpenAIError"];
+            502: components["responses"]["OpenAIError"];
             503: components["responses"]["OpenAIError"];
         };
     };

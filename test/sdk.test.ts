@@ -9,8 +9,11 @@ import {
   SpicyApiError,
   SpicyClient,
   SpicyUploadError,
+  SpicyWorkflowWaitTimeoutError,
   isTerminal,
+  isTerminalWorkflow,
   type TaskRecord,
+  type WorkflowRun,
 } from "../src/index.js";
 
 interface FetchCall {
@@ -685,7 +688,22 @@ void test("when the type cannot be inferred, the error lists every extension in 
       assert.ok(error instanceof TypeError);
       // The audio and video extensions have to appear: the message used to list images only, and
       // readers concluded the platform takes no video.
-      const expected = ["jpg", "png", "gif", "mp4", "webm", "mp3", "wav", "pdf", "docx", "md"];
+      const expected = [
+        "jpg",
+        "png",
+        "gif",
+        "mp4",
+        "webm",
+        "mp3",
+        "wav",
+        "pdf",
+        "docx",
+        "md",
+        "glb",
+        "fbx",
+        "obj",
+        "stl",
+      ];
       for (const extension of expected) {
         assert.match(error.message, new RegExp(`\\b${extension}\\b`), extension);
       }
@@ -1372,4 +1390,304 @@ void test("no proxy hint when no proxy is configured, or only as an empty string
       });
     });
   }
+});
+
+void test("3D mesh files upload with their MIME type inferred from the extension", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "spicy-sdk-mesh-"));
+  try {
+    const cases = [
+      ["character.glb", "model/gltf-binary"],
+      ["Rig.FBX", "model/x-fbx"],
+      ["prop.obj", "model/obj"],
+      ["part.stl", "model/stl"],
+    ] as const;
+    for (const [name, contentType] of cases) {
+      const filePath = join(directory, name);
+      await writeFile(filePath, "glTFdata");
+      const mock = scriptedFetch([
+        (call) => {
+          assert.deepEqual(JSON.parse(call.init?.body as string), { contentType, bytes: 8 });
+          return envelope({
+            fileId: "fil_mesh",
+            key: "spicy://f/fil_mesh",
+            uploadUrl: "https://storage.example/upload/fil_mesh",
+            method: "PUT",
+            headers: { "Content-Type": contentType },
+            expiresAt: "2026-11-27T00:10:00Z",
+            maxBytes: 94_371_840,
+          });
+        },
+        new Response(null, { status: 204 }),
+        envelope({
+          fileId: "fil_mesh",
+          status: "ready",
+          bytes: 8,
+          contentType,
+          sha256: "b".repeat(64),
+          uri: "spicy://f/fil_mesh",
+          expiresAt: "2026-11-28T00:00:00Z",
+        }),
+      ]);
+      const uploaded = await clientWith(mock.fetch).uploadFile(filePath);
+      assert.equal(uploaded.contentType, contentType, name);
+      assert.equal(uploaded.uri, "spicy://f/fil_mesh");
+      assert.equal(mock.calls.length, 3);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+void test("createDownloadUrl supports attachment downloads with or without an explicit output key", async () => {
+  const mock = scriptedFetch([
+    envelope({
+      key: "tasks/2026/11/27/job_1/0.mp4",
+      url: "https://storage.example/download/0.mp4?response-content-disposition=attachment",
+      filename: "example-model-job1-1.mp4",
+      expiresAt: "2026-11-27T00:20:00Z",
+    }),
+    envelope({
+      key: "tasks/2026/11/27/job_1/1.png",
+      url: "https://storage.example/download/1.png?response-content-disposition=attachment",
+      filename: "example-model-job1-2.png",
+      expiresAt: "2026-11-27T00:20:00Z",
+    }),
+    envelope({
+      key: "tasks/2026/11/27/job_1/0.mp4",
+      url: "https://storage.example/inline/0.mp4",
+      expiresAt: "2026-11-27T00:20:00Z",
+    }),
+  ]);
+  const client = clientWith(mock.fetch);
+
+  const first = await client.createDownloadUrl("job_1", { download: true });
+  const keyed = await client.createDownloadUrl("job_1", "tasks/2026/11/27/job_1/1.png", {
+    download: true,
+  });
+  const plain = await client.createDownloadUrl("job_1");
+
+  assert.equal(first.filename, "example-model-job1-1.mp4");
+  assert.equal(keyed.filename, "example-model-job1-2.png");
+  assert.equal(plain.filename, undefined);
+  assert.deepEqual(JSON.parse(mock.calls[0]?.init?.body as string), {
+    taskId: "job_1",
+    download: true,
+  });
+  assert.deepEqual(JSON.parse(mock.calls[1]?.init?.body as string), {
+    taskId: "job_1",
+    key: "tasks/2026/11/27/job_1/1.png",
+    download: true,
+  });
+  assert.deepEqual(JSON.parse(mock.calls[2]?.init?.body as string), {
+    taskId: "job_1",
+  });
+});
+
+function workflowRunFixture(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
+  return {
+    workflowId: "wfr_1",
+    preset: "image-to-4k-upscale",
+    state: "running",
+    currentStep: 0,
+    totalSteps: 2,
+    totalCost: "0.04",
+    steps: [
+      {
+        index: 0,
+        key: "edit",
+        title: "Image edit",
+        model: "example/image/edit",
+        state: "running",
+        taskId: "job_step_0",
+        estimatedCost: "0.04",
+        settled: false,
+      },
+      {
+        index: 1,
+        key: "upscale",
+        title: "4K upscale",
+        model: "example/upscaler/upscale",
+        state: "pending",
+        settled: false,
+      },
+    ],
+    createdAt: "2026-11-27T00:00:00Z",
+    updatedAt: "2026-11-27T00:00:01Z",
+    ...overrides,
+  };
+}
+
+void test("listWorkflows, runWorkflow and getWorkflow match the managed preset workflow routes and headers", async () => {
+  const preset = {
+    id: "image-to-4k-upscale",
+    name: "Image to 4K Upscale",
+    description: "Edit and upscale an image to 4K",
+    category: "image",
+    billingSummary: "Billed per completed step",
+    inputSchema: { type: "object", required: ["image_url", "prompt"] },
+    steps: [
+      {
+        index: 0,
+        key: "edit",
+        title: "Image edit",
+        description: "Edit input image",
+        model: "example/image/edit",
+      },
+    ],
+  };
+  const accepted = workflowRunFixture({ state: "queued" });
+  const running = workflowRunFixture({ state: "running" });
+  const mock = scriptedFetch([
+    envelope({ items: [preset] }),
+    Response.json(
+      { code: 200, msg: "success", data: accepted, request_id: "req_wf_run" },
+      { status: 202 },
+    ),
+    envelope(running),
+  ]);
+  const client = clientWith(mock.fetch);
+
+  const catalog = await client.listWorkflows();
+  assert.equal(catalog.items[0]?.id, "image-to-4k-upscale");
+  assert.equal(mock.calls[0]?.url, "http://127.0.0.1:4010/api/v1/workflows");
+  assert.equal(mock.calls[0]?.init?.method, "GET");
+
+  const started = await client.runWorkflow(
+    {
+      preset: "image-to-4k-upscale",
+      input: { image_url: "spicy://f/fil_1", prompt: "sharpen portrait" },
+    },
+    { idempotencyKey: "wf_idem_1", retentionSeconds: 3600 },
+  );
+  assert.equal(started.workflowId, "wfr_1");
+  assert.equal(mock.calls[1]?.url, "http://127.0.0.1:4010/api/v1/workflows/run");
+  assert.equal(mock.calls[1]?.init?.method, "POST");
+  assert.equal(new Headers(mock.calls[1]?.init?.headers).get("idempotency-key"), "wf_idem_1");
+  assert.equal(new Headers(mock.calls[1]?.init?.headers).get("x-spicy-retention"), "3600");
+  assert.deepEqual(JSON.parse(mock.calls[1]?.init?.body as string), {
+    preset: "image-to-4k-upscale",
+    input: { image_url: "spicy://f/fil_1", prompt: "sharpen portrait" },
+  });
+
+  const polled = await client.getWorkflow("wfr_1");
+  assert.equal(polled.state, "running");
+  assert.equal(mock.calls[2]?.url, "http://127.0.0.1:4010/api/v1/workflows/wfr_1");
+  assert.equal(mock.calls[2]?.init?.method, "GET");
+
+  assert.throws(() => client.runWorkflow({ preset: "   ", input: {} }), TypeError);
+  assert.throws(
+    () => client.runWorkflow({ preset: "image-to-4k-upscale", input: {} }, { retentionSeconds: -1 }),
+    TypeError,
+  );
+  assert.throws(() => client.getWorkflow("  "), TypeError);
+  assert.equal(mock.calls.length, 3);
+});
+
+void test("runWorkflow retries only when an idempotencyKey is provided", async () => {
+  const unavailable = (): Response =>
+    Response.json({ code: 50301, msg: "unavailable", request_id: "req_503" }, { status: 503 });
+
+  const withoutKey = scriptedFetch([unavailable()]);
+  await assert.rejects(
+    clientWith(withoutKey.fetch, { maxRetries: 2, sleep: () => Promise.resolve() }).runWorkflow(
+      { preset: "image-to-4k-upscale", input: { prompt: "hi" } },
+      { retentionSeconds: 60 },
+    ),
+    SpicyApiError,
+  );
+  assert.equal(withoutKey.calls.length, 1);
+
+  const withKey = scriptedFetch([
+    unavailable(),
+    Response.json(
+      {
+        code: 200,
+        msg: "success",
+        data: workflowRunFixture({ workflowId: "wfr_retry", state: "queued" }),
+        request_id: "req_wf_retry",
+      },
+      { status: 202 },
+    ),
+  ]);
+  const result = await clientWith(withKey.fetch, {
+    maxRetries: 2,
+    sleep: () => Promise.resolve(),
+    random: () => 0.5,
+  }).runWorkflow(
+    { preset: "image-to-4k-upscale", input: { prompt: "hi" } },
+    { idempotencyKey: "wf_idem_retry" },
+  );
+  assert.equal(result.workflowId, "wfr_retry");
+  assert.equal(withKey.calls.length, 2);
+});
+
+void test("waitForWorkflow polls until terminal with ready assets and times out with SpicyWorkflowWaitTimeoutError", async () => {
+  let clock = 0;
+  const mock = scriptedFetch([
+    envelope(workflowRunFixture({ state: "queued", currentStep: 0 })),
+    envelope(workflowRunFixture({ state: "running", currentStep: 1 })),
+    envelope(
+      workflowRunFixture({
+        state: "succeeded",
+        currentStep: 1,
+        output: { assets: [{ key: "", pending: true }] },
+      }),
+    ),
+    envelope(
+      workflowRunFixture({
+        state: "succeeded",
+        currentStep: 1,
+        totalCost: "0.22",
+        output: {
+          assets: [
+            { key: "tasks/2026-11-27/job_step_1/0.png", url: "https://cdn.example/final.png" },
+          ],
+        },
+        completedAt: "2026-11-27T00:00:10Z",
+      }),
+    ),
+  ]);
+  const observed: string[] = [];
+  const client = clientWith(mock.fetch, {
+    now: () => clock,
+    sleep: (ms) => {
+      clock += ms;
+      return Promise.resolve();
+    },
+  });
+
+  const finished = await client.waitForWorkflow("wfr_1", {
+    intervalMs: 100,
+    timeoutMs: 2_000,
+    onUpdate: (run) => {
+      observed.push(run.state);
+    },
+  });
+
+  assert.equal(isTerminalWorkflow(finished), true);
+  assert.equal(isTerminalWorkflow({ state: "running" }), false);
+  assert.equal(finished.totalCost, "0.22");
+  assert.equal(finished.output?.assets?.[0]?.url, "https://cdn.example/final.png");
+  assert.deepEqual(observed, ["queued", "running", "succeeded", "succeeded"]);
+
+  let timeoutClock = 0;
+  const hanging = scriptedFetch([
+    envelope(workflowRunFixture({ workflowId: "wfr_slow", state: "running" })),
+    envelope(workflowRunFixture({ workflowId: "wfr_slow", state: "running" })),
+  ]);
+  const slowClient = clientWith(hanging.fetch, {
+    now: () => timeoutClock,
+    sleep: (ms) => {
+      timeoutClock += ms;
+      return Promise.resolve();
+    },
+  });
+  await assert.rejects(
+    slowClient.waitForWorkflow("wfr_slow", { intervalMs: 100, timeoutMs: 150 }),
+    (error: unknown) =>
+      error instanceof SpicyWorkflowWaitTimeoutError &&
+      error.workflowId === "wfr_slow" &&
+      error.timeoutMs === 150 &&
+      error.lastWorkflow?.state === "running",
+  );
 });

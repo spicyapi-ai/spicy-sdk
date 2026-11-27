@@ -33,6 +33,8 @@ servers:
     description: Production
 tags:
   - name: Tasks
+  - name: Workflows
+    description: Managed multi-step preset pipelines composed of published platform models.
   - name: Models
   - name: Account
   - name: Media
@@ -55,6 +57,7 @@ security:
 paths:
   /api/v1/jobs/quote:
     post:
+      x-spicy-key-capability: run_models
       tags: [Tasks]
       operationId: quoteTask
       summary: Quote a task before reserving funds
@@ -90,6 +93,7 @@ paths:
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/jobs/createTask:
     post:
+      x-spicy-key-capability: run_models
       tags: [Tasks]
       operationId: createTask
       summary: Create an asynchronous generation task
@@ -219,6 +223,7 @@ paths:
                   description: Any 2xx response acknowledges delivery.
   /api/v1/jobs/recordInfo:
     get:
+      x-spicy-key-capability: read_tasks
       tags: [Tasks]
       operationId: recordInfo
       summary: Get a task created by the authenticated API key
@@ -253,6 +258,7 @@ paths:
         '500': { $ref: '#/components/responses/ServerError' }
   /api/v1/jobs/stream:
     post:
+      x-spicy-key-capability: run_models
       tags: [Tasks]
       operationId: streamTask
       summary: Run a text model and stream the answer
@@ -321,6 +327,7 @@ paths:
 
   /api/v1/jobs/retry:
     post:
+      x-spicy-key-capability: run_models
       tags: [Tasks]
       operationId: retryTask
       summary: Create a new task from a failed or expired task
@@ -355,6 +362,7 @@ paths:
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/jobs/purge:
     post:
+      x-spicy-key-capability: purge_tasks
       tags: [Tasks]
       operationId: purgeTask
       summary: Destroy the stored content of a finished task
@@ -405,6 +413,7 @@ paths:
         '500': { $ref: '#/components/responses/ServerError' }
   /api/v1/models:
     get:
+      x-spicy-key-capability: run_models
       tags: [Models]
       operationId: listModels
       summary: List callable models and account-specific prices
@@ -461,6 +470,7 @@ paths:
         '500': { $ref: '#/components/responses/ServerError' }
   /api/v1/models/{model}:
     get:
+      x-spicy-key-capability: run_models
       tags: [Models]
       operationId: getModel
       summary: Get one model, including its input JSON Schema
@@ -547,6 +557,7 @@ paths:
         '500': { $ref: '#/components/responses/ServerError' }
   /api/v1/jobs:
     get:
+      x-spicy-key-capability: read_tasks
       tags: [Tasks]
       operationId: listTasks
       summary: List task history for the authenticated API key
@@ -601,6 +612,7 @@ paths:
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/usage:
     get:
+      x-spicy-key-capability: read_usage
       tags: [Account]
       operationId: getUsage
       summary: Get usage for the authenticated API key
@@ -648,6 +660,7 @@ paths:
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/chat/credit:
     get:
+      x-spicy-key-capability: read_balance
       tags: [Account]
       operationId: getCreditBalance
       summary: Get net balance, promotional grants, and approved credit
@@ -664,6 +677,7 @@ paths:
         '500': { $ref: '#/components/responses/ServerError' }
   /api/v1/common/upload-url:
     post:
+      x-spicy-key-capability: run_models
       tags: [Media]
       operationId: createUploadUrl
       summary: Create a presigned image upload ticket
@@ -676,6 +690,10 @@ paths:
         LoRA weights are uploaded as `application/octet-stream` (a `.safetensors`
         file, up to 2 GiB; the ticket stays valid for 2 hours); commit checks that it
         is a complete safetensors file, and the returned URI goes in `loras[].path`.
+        3D models for retexture, rig, animate and convert endpoints (`mesh_url`) are uploaded as `model/gltf-binary`
+        (.glb), `model/x-fbx` (binary .fbx), `model/obj` (.obj) or `model/stl` (.stl), up to
+        90 MiB; commit checks the file header (a .glb must also be complete). The JSON form
+        of glTF (.gltf) is not accepted; export it as .glb.
         After PUT, call the file commit endpoint and use its spicy:// URI in task input.
       requestBody:
         required: true
@@ -698,6 +716,7 @@ paths:
         '500': { $ref: '#/components/responses/ServerError' }
   /api/v1/files/{fileId}/commit:
     post:
+      x-spicy-key-capability: run_models
       tags: [Media]
       operationId: commitUploadedFile
       summary: Commit a completed direct upload
@@ -728,6 +747,7 @@ paths:
         '500': { $ref: '#/components/responses/ServerError' }
   /api/v1/files/import:
     post:
+      x-spicy-key-capability: run_models
       tags: [Media]
       operationId: importLoraFile
       summary: Import a LoRA weights file from a link
@@ -759,8 +779,102 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/ServerError' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/workflows:
+    get:
+      x-spicy-key-capability: run_models
+      tags: [Workflows]
+      operationId: listWorkflows
+      summary: List managed preset workflows
+      description: |
+        Returns the catalog of official managed preset workflows, including each
+        preset's input JSON Schema, public step models, and step-by-step billing
+        summary.
+      responses:
+        '200':
+          description: Managed preset workflows catalog.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowListEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /api/v1/workflows/run:
+    post:
+      x-spicy-key-capability: run_models
+      tags: [Workflows]
+      operationId: runWorkflow
+      summary: Start a managed preset workflow run
+      description: |
+        Validates the preset and input, then creates the first step as a standard
+        generation task using the account's normal balance, budget, API-key model
+        permissions, and idempotency checks. Subsequent steps are created only
+        after the previous step succeeds with ready platform-stored outputs;
+        unexecuted steps are never charged and failed steps are refunded
+        automatically.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkflowRunRequest' }
+      responses:
+        '202':
+          description: Workflow accepted and first step queued.
+          headers:
+            Location:
+              description: Relative URL to poll workflow progress and advance subsequent steps.
+              schema: { type: string }
+            Retry-After: { $ref: '#/components/headers/RetryAfter' }
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowRunEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/workflows/{workflowId}:
+    get:
+      x-spicy-key-capability: read_tasks
+      tags: [Workflows]
+      operationId: getWorkflowRun
+      summary: Get managed workflow run status and advance pending steps
+      description: |
+        Returns per-step task identifiers, states, costs, and final outputs for a
+        workflow run created by this API key. When the active step succeeds with
+        ready platform-stored outputs, the server idempotently creates the next
+        step task using standard task admission and billing.
+      parameters:
+        - name: workflowId
+          in: path
+          required: true
+          schema: { type: string, pattern: '^wfr_' }
+      responses:
+        '200':
+          description: Current workflow state and step records.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowRunEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/common/download-url:
     post:
+      x-spicy-key-capability: read_tasks
       tags: [Media]
       operationId: createDownloadUrl
       summary: Create a short-lived task output download URL
@@ -791,6 +905,7 @@ paths:
   # ── Asset library (long-term private assets) ──────────────────────────
   /api/v1/assets:
     get:
+      x-spicy-key-capability: read_assets
       tags: [Assets]
       operationId: listAssets
       summary: List your saved assets
@@ -848,6 +963,7 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/ServerError' }
     post:
+      x-spicy-key-capability: manage_assets
       tags: [Assets]
       operationId: createAsset
       summary: Save a file to your asset library
@@ -913,6 +1029,7 @@ paths:
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/assets/usage:
     get:
+      x-spicy-key-capability: read_assets
       tags: [Assets]
       operationId: getAssetUsage
       summary: Get your asset library plan, usage and limits
@@ -947,6 +1064,7 @@ paths:
     parameters:
       - { name: assetId, in: path, required: true, schema: { type: string, pattern: '^ast_' } }
     get:
+      x-spicy-key-capability: read_assets
       tags: [Assets]
       operationId: getAsset
       summary: Get one asset with a fresh private preview
@@ -965,6 +1083,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
     patch:
+      x-spicy-key-capability: manage_assets
       tags: [Assets]
       operationId: renameAsset
       summary: Rename an asset or mark it as a favorite
@@ -991,6 +1110,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
     delete:
+      x-spicy-key-capability: manage_assets
       tags: [Assets]
       operationId: deleteAsset
       summary: Delete an asset
@@ -1016,6 +1136,7 @@ paths:
         '500': { $ref: '#/components/responses/ServerError' }
   /api/v1/assets/entities:
     get:
+      x-spicy-key-capability: read_assets
       tags: [Assets]
       operationId: listAssetCharacters
       summary: List the characters in your asset library
@@ -1059,6 +1180,7 @@ paths:
     parameters:
       - { name: entityId, in: path, required: true, schema: { type: string, maxLength: 40 } }
     get:
+      x-spicy-key-capability: read_assets
       tags: [Assets]
       operationId: getAssetCharacter
       summary: Get one character with its images in order
@@ -1083,6 +1205,7 @@ paths:
   # limits, validation, pricing and holds are shared with `/api/v1`.
   /v1/models:
     get:
+      x-spicy-key-capability: run_models
       tags: [OpenAI Compatible]
       operationId: listOpenAIModels
       summary: List callable models in the OpenAI `model` list shape
@@ -1118,6 +1241,7 @@ paths:
 
   /v1/chat/completions:
     post:
+      x-spicy-key-capability: run_models
       tags: [OpenAI Compatible]
       operationId: createChatCompletion
       summary: OpenAI Chat Completions on a SpicyAPI text model
@@ -1208,6 +1332,7 @@ paths:
 
   /v1/realtime:
     get:
+      x-spicy-key-capability: run_models
       tags: [OpenAI Compatible]
       operationId: connectRealtime
       summary: Open a metered realtime WebSocket session
@@ -1255,6 +1380,7 @@ paths:
 
   /v1/audio/speech:
     post:
+      x-spicy-key-capability: run_models
       tags: [OpenAI Compatible]
       operationId: createSpeech
       summary: Generate speech as an audio file
@@ -1298,8 +1424,184 @@ paths:
         '401': { $ref: '#/components/responses/OpenAIError' }
         '429': { $ref: '#/components/responses/OpenAIError' }
         '503': { $ref: '#/components/responses/OpenAIError' }
+  /v1/images/generations:
+    post:
+      x-spicy-key-capability: run_models
+      tags: [OpenAI Compatible]
+      operationId: createImage
+      summary: Generate images (OpenAI Images API)
+      description: |
+        Synchronous: the request waits for the image and returns an OpenAI `ImagesResponse`,
+        never a pending status. It uses the normal task admission, idempotency, pricing,
+        settlement and refund pipeline, so a failed generation is not charged. Slow
+        generations keep the connection open with leading JSON whitespace after 30
+        seconds (`X-Spicy-Keepalive: 1`); after that, a failure is written as an OpenAI
+        error object in the 200 body. If the image is not ready within the model's task
+        timeout (capped at 10 minutes), the response is a `timeout` error and the task
+        keeps running: retry with the same Idempotency-Key, or read X-Spicy-Task-Id with
+        GET /api/v1/jobs/recordInfo. A retry with the same key never creates a second task.
+
+        `model` accepts an image endpoint ID or a model family ID; a family resolves to its
+        text-to-image endpoint. `size` is translated into the parameters the model declares
+        (aspect ratio, resolution tier, pixel size or width and height); the nearest
+        supported tier is used and listed in `X-Spicy-Adjusted-Params`. Presentation
+        hints the model does not declare (`quality`, `style`, `output_format`,
+        `moderation`, `output_compression`, `user`) are ignored and listed in
+        `X-Spicy-Ignored-Params`. Requests the model cannot honour (`n` above 1 without
+        multi-image support, a transparent background, a mask, `stream`) return 400
+        before any charge. `url` results are short-lived signed links (about 20 minutes)
+        to our own storage; `b64_json` returns the bytes inline.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [model, prompt]
+              properties:
+                model: { type: string, description: Image endpoint ID or model family ID. }
+                prompt: { type: string, minLength: 1 }
+                n: { type: integer, minimum: 1, default: 1, description: Values above 1 need a model with multi-image output. }
+                size: { type: string, description: 'WIDTHxHEIGHT (for example 1024x1024) or auto.' }
+                quality: { type: string }
+                style: { type: string }
+                background: { type: string, enum: [auto, transparent, opaque] }
+                output_format: { type: string }
+                output_compression: { type: integer }
+                moderation: { type: string }
+                response_format: { type: string, enum: [url, b64_json], default: url }
+                stream: { type: boolean, enum: [false], description: Streaming is not supported. }
+                partial_images: { type: integer, enum: [0] }
+                user: { type: string, description: Accepted for SDK compatibility; not forwarded. }
+      responses:
+        '200':
+          description: OpenAI ImagesResponse.
+          headers:
+            X-Spicy-Task-Id: { $ref: '#/components/headers/SpicyTaskId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OpenAIImagesResponse' }
+        '400': { $ref: '#/components/responses/OpenAIError' }
+        '401': { $ref: '#/components/responses/OpenAIError' }
+        '402': { $ref: '#/components/responses/OpenAIError' }
+        '429': { $ref: '#/components/responses/OpenAIError' }
+        '502': { $ref: '#/components/responses/OpenAIError' }
+        '503': { $ref: '#/components/responses/OpenAIError' }
+  /v1/images/edits:
+    post:
+      x-spicy-key-capability: run_models
+      tags: [OpenAI Compatible]
+      operationId: createImageEdit
+      summary: Edit images (OpenAI Images API)
+      description: |
+        Synchronous: the request waits for the image and returns an OpenAI `ImagesResponse`,
+        never a pending status. It uses the normal task admission, idempotency, pricing,
+        settlement and refund pipeline, so a failed generation is not charged. Slow
+        generations keep the connection open with leading JSON whitespace after 30
+        seconds (`X-Spicy-Keepalive: 1`); after that, a failure is written as an OpenAI
+        error object in the 200 body. If the image is not ready within the model's task
+        timeout (capped at 10 minutes), the response is a `timeout` error and the task
+        keeps running: retry with the same Idempotency-Key, or read X-Spicy-Task-Id with
+        GET /api/v1/jobs/recordInfo. A retry with the same key never creates a second task.
+
+        `model` accepts an image endpoint ID or a model family ID; a family resolves to its
+        image editing endpoint. `size` is translated into the parameters the model declares
+        (aspect ratio, resolution tier, pixel size or width and height); the nearest
+        supported tier is used and listed in `X-Spicy-Adjusted-Params`. Presentation
+        hints the model does not declare (`quality`, `style`, `output_format`,
+        `moderation`, `output_compression`, `user`) are ignored and listed in
+        `X-Spicy-Ignored-Params`. Requests the model cannot honour (`n` above 1 without
+        multi-image support, a transparent background, a mask, `stream`) return 400
+        before any charge. `url` results are short-lived signed links (about 20 minutes)
+        to our own storage; `b64_json` returns the bytes inline.
+
+        Input images go in `images` as `{ "image_url": "<https link or data:image URL>" }`
+        objects (bare strings are also accepted). `file_id` is not supported. The
+        multipart form sent by OpenAI SDKs (`image`, `image[]`, `mask` files) is accepted
+        too: up to 16 images of 10 MB each (JPEG, PNG, WebP or GIF). A JSON request body is
+        limited to 2 MB, so inline `data:` images in JSON stay at 1 MB each.
+
+        When `output_format` is omitted (or `auto`) and the model lets you choose one, the
+        output follows the format of the first input image (JPEG in, JPEG out) and this is
+        listed in `X-Spicy-Adjusted-Params`. The `output_format` field of the response
+        always states the actual format.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [model, prompt, images]
+              properties:
+                model: { type: string, description: Image endpoint ID or model family ID. }
+                prompt: { type: string, minLength: 1 }
+                n: { type: integer, minimum: 1, default: 1, description: Values above 1 need a model with multi-image output. }
+                size: { type: string, description: 'WIDTHxHEIGHT (for example 1024x1024) or auto.' }
+                quality: { type: string }
+                style: { type: string }
+                background: { type: string, enum: [auto, transparent, opaque] }
+                output_format: { type: string }
+                output_compression: { type: integer }
+                moderation: { type: string }
+                response_format: { type: string, enum: [url, b64_json], default: url }
+                stream: { type: boolean, enum: [false], description: Streaming is not supported. }
+                partial_images: { type: integer, enum: [0] }
+                user: { type: string, description: Accepted for SDK compatibility; not forwarded. }
+                images:
+                  type: array
+                  minItems: 1
+                  items:
+                    oneOf:
+                      - type: string
+                      - type: object
+                        additionalProperties: false
+                        required: [image_url]
+                        properties:
+                          image_url: { type: string }
+                mask:
+                  oneOf:
+                    - type: string
+                    - type: object
+                      additionalProperties: false
+                      required: [image_url]
+                      properties:
+                        image_url: { type: string }
+                input_fidelity: { type: string, description: Accepted for SDK compatibility; ignored. }
+          multipart/form-data:
+            schema:
+              type: object
+              required: [model, prompt, image]
+              properties:
+                model: { type: string }
+                prompt: { type: string }
+                image: { type: string, format: binary, description: 'One or more files (image or image[]), up to 16 files of 10 MB each.' }
+                mask: { type: string, format: binary }
+                n: { type: integer }
+                size: { type: string }
+                response_format: { type: string, enum: [url, b64_json] }
+      responses:
+        '200':
+          description: OpenAI ImagesResponse.
+          headers:
+            X-Spicy-Task-Id: { $ref: '#/components/headers/SpicyTaskId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OpenAIImagesResponse' }
+        '400': { $ref: '#/components/responses/OpenAIError' }
+        '401': { $ref: '#/components/responses/OpenAIError' }
+        '402': { $ref: '#/components/responses/OpenAIError' }
+        '429': { $ref: '#/components/responses/OpenAIError' }
+        '502': { $ref: '#/components/responses/OpenAIError' }
+        '503': { $ref: '#/components/responses/OpenAIError' }
   /v1/embeddings:
     post:
+      x-spicy-key-capability: run_models
       tags: [OpenAI Compatible]
       operationId: createEmbedding
       summary: Create vectors with an embedding model
@@ -1372,6 +1674,7 @@ paths:
 
   /v1/responses:
     post:
+      x-spicy-key-capability: run_models
       tags: [OpenAI Compatible]
       operationId: createResponse
       summary: OpenAI Responses API subset on a SpicyAPI text model
@@ -1426,6 +1729,7 @@ paths:
 
   /v1/messages:
     post:
+      x-spicy-key-capability: run_models
       tags: [OpenAI Compatible]
       operationId: createMessage
       summary: Anthropic Messages API on a SpicyAPI text model
@@ -1476,6 +1780,7 @@ paths:
 
   /v1beta/models/{model}:generateContent:
     post:
+      x-spicy-key-capability: run_models
       tags: [OpenAI Compatible]
       operationId: geminiGenerateContent
       summary: Google Gemini generateContent on a SpicyAPI text model
@@ -1530,6 +1835,7 @@ paths:
 
   /v1beta/models/{model}:streamGenerateContent:
     post:
+      x-spicy-key-capability: run_models
       tags: [OpenAI Compatible]
       operationId: geminiStreamGenerateContent
       summary: Google Gemini streamGenerateContent on a SpicyAPI text model
@@ -1581,6 +1887,7 @@ paths:
 
   /v1/videos:
     post:
+      x-spicy-key-capability: run_models
       tags: [OpenAI Compatible]
       operationId: createVideo
       summary: Create a video generation task in the OpenAI Videos shape
@@ -1622,6 +1929,7 @@ paths:
 
   /v1/videos/{videoId}:
     get:
+      x-spicy-key-capability: read_tasks
       tags: [OpenAI Compatible]
       operationId: retrieveVideo
       summary: Retrieve a video task as an OpenAI `video` object
@@ -1651,6 +1959,7 @@ paths:
 
   /v1/videos/{videoId}/content:
     get:
+      x-spicy-key-capability: read_tasks
       tags: [OpenAI Compatible]
       operationId: downloadVideoContent
       summary: Redirect to the generated video file
@@ -1687,7 +1996,8 @@ components:
       type: http
       scheme: bearer
       bearerFormat: 'sk-spicy-<48 lowercase hex characters>'
-      description: 'Send `Authorization: Bearer sk-spicy-...`. Keep keys server-side.'
+      description: |
+        Send `Authorization: Bearer sk-spicy-...` from your server. Each operation below declares its required API key capability. Calls without that capability return HTTP 403. Permissions do not bypass ownership, model allowlists, IP rules or budgets. Older keys without an explicit capability list retain their existing access.
   parameters:
     IdempotencyKey:
       name: Idempotency-Key
@@ -1769,7 +2079,10 @@ components:
       description: Request body exceeds the server's accepted size limit.
       content: { application/json: { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } }
     RateLimited:
-      description: Account-level request limit exceeded.
+      description: >-
+        Account-level limit exceeded. Code `429`: too many requests in a short time. Code `42901`: the account
+        already has its maximum number of media tasks running; no task was created and nothing was held. Wait for
+        a running task to finish and retry after `Retry-After`.
       headers:
         X-RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }
         X-RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }
@@ -1802,6 +2115,32 @@ components:
       description: Error in the Google `{error:{code,message,status}}` shape. `status` is the google.rpc code name (for example `INVALID_ARGUMENT`, `UNAUTHENTICATED`, `RESOURCE_EXHAUSTED`).
       content: { application/json: { schema: { $ref: '#/components/schemas/GeminiErrorBody' } } }
   schemas:
+    OpenAIImagesResponse:
+      type: object
+      required: [created, data]
+      properties:
+        created: { type: integer, description: Unix seconds. }
+        data:
+          type: array
+          items:
+            type: object
+            properties:
+              url: { type: string, description: Short-lived signed link to our storage (response_format=url). }
+              b64_json: { type: string, description: Base64 image bytes (response_format=b64_json). }
+        output_format: { type: string, description: 'png, jpeg, webp, gif or svg, from the stored file.' }
+        size: { type: string, description: WIDTHxHEIGHT of the first image when known. }
+        spicy:
+          type: object
+          description: |
+            SpicyAPI extension (OpenAI SDKs ignore unknown fields). Repeats the X-Spicy-Task-Id,
+            X-Spicy-Adjusted-Params and X-Spicy-Ignored-Params headers for clients that only
+            read the body, plus the final charge.
+          required: [task_id, cost, adjusted_params, ignored_params]
+          properties:
+            task_id: { type: string }
+            cost: { type: string, description: Final charge in USD as a decimal string (the task is settled before the response is written). }
+            adjusted_params: { type: array, items: { type: string }, description: 'Parameters translated to what the model accepts, for example resolution=2k.' }
+            ignored_params: { type: array, items: { type: string }, description: Parameters the model does not support and that were ignored. }
     FundingGrantItem:
       type: object
       required: [id, name, amountUsd, availableUsd, heldUsd, spentUsd, status, startsAt, modelSlugs, customerMemo, createdAt]
@@ -1859,7 +2198,7 @@ components:
           properties:
             code:
               type: integer
-              enum: [400, 40003, 40004, 401, 40201, 40202, 403, 40301, 40302, 40303, 40310, 404, 409, 40901, 413, 429, 500, 503, 50301, 50302]
+              enum: [400, 40003, 40004, 401, 40201, 40202, 403, 40301, 40302, 40303, 40310, 404, 409, 40901, 413, 429, 42901, 500, 503, 50301, 50302]
               description: >-
                 Business code. `40003`: an uploaded file's actual size, media type or signature does not match its
                 upload ticket (file commit). `40004`: the request is valid but no deployment can serve this exact
@@ -2099,9 +2438,41 @@ components:
                   embedding: { type: array, items: { type: number }, minItems: 1, maxItems: 3072 }
         transcript:
           $ref: '#/components/schemas/TaskTranscript'
+        decision:
+          $ref: '#/components/schemas/TaskDecision'
         assets:
           type: array
           items: { $ref: '#/components/schemas/TaskOutputAsset' }
+    TaskDecision:
+      type: object
+      additionalProperties: false
+      required: [answers, inputTokens]
+      description: >-
+        Result of a decision endpoint: one typed answer per question, keyed by the question names sent in `questions`.
+        Erased together with the rest of the task output on the prompt-retention schedule.
+      properties:
+        inputTokens: { type: integer, minimum: 1, description: Measured input token count; the only billed quantity. }
+        answers:
+          type: object
+          additionalProperties:
+            type: object
+            required: [type]
+            properties:
+              type: { type: string, enum: [noul, choice, score, box] }
+              noul: { type: number, minimum: 0, maximum: 1, description: 'noul only: probability that the answer is yes.' }
+              choice: { type: string, description: 'choice only: the option with the highest probability.' }
+              score: { type: number, minimum: 0, description: 'score only: probability-weighted level, counted from 0; may fall between levels.' }
+              confidence: { type: [number, 'null'], minimum: 0, maximum: 1, description: 'choice, score and box: confidence from 0 to 1.' }
+              probabilities: { type: object, additionalProperties: { type: number }, description: 'choice and score: probability of each option or level.' }
+              legend: { type: object, description: 'score only: each level index mapped to the criteria text you sent.' }
+              box:
+                type: object
+                description: 'box only: edges as fractions of the image height and width.'
+                properties:
+                  top: { type: number }
+                  bottom: { type: number }
+                  left: { type: number }
+                  right: { type: number }
     TaskTranscript:
       type: object
       description: >-
@@ -2166,11 +2537,21 @@ components:
             Video translation endpoints return the dubbed clip (`video`); endpoints that also produce a subtitle file of
             the translated speech add it as a second asset (`subtitle`, `mime` `application/x-subrip`, an `.srt` file),
             kept for the same retention period as the video.
-            Image to 3D and text to 3D endpoints return one `mesh` asset: a binary glTF file (`mime` `model/gltf-binary`, a `.glb`
+            Image to 3D, text to 3D and retexture endpoints return one `mesh` asset: a binary glTF file (`mime` `model/gltf-binary`, a `.glb`
             file with its textures embedded). The download is served as `application/octet-stream`.
+            Rig, animate and convert endpoints also return one `mesh` asset, in the format chosen by `output_format`:
+            `.glb` (`model/gltf-binary`), binary `.fbx` (`model/x-fbx`) or, for convert, binary `.stl` (`model/stl`, geometry only).
+            Rigged and animated files carry the skeleton and one named animation clip per requested motion.
             Vector endpoints (text to SVG, image to SVG) return `image` assets with `mime` `image/svg+xml` (an `.svg` file built
             from paths). Scripts, event handlers, external references and embedded bitmaps are removed or rejected before
             delivery, and the file is served as an attachment.
+        stem:
+          type: string
+          description: >-
+            Present only on stem separation results (`audio-separation`): which part of the song this track holds,
+            such as `vocals`, `background`, `instrumental`, `drums`, `bass`, `guitar`, `keyboard`, `backing_vocals` or
+            `other`. Single-part extraction returns `target` (the part you asked for) and `residual` (everything else).
+            Which names come back depends on the model and mode; treat the set as open.
         nsfw: { type: boolean }
         pending: { type: boolean }
         unavailable: { type: boolean }
@@ -2464,14 +2845,20 @@ components:
             classified as `image-to-image`, because renaming the call did not reclassify the work. Use
             `model` to call, and `tasks[0]` only to group or filter. Other values match their suffix:
             `text-to-image`, `text-to-video`, `image-to-video`, `reference-to-video`, `video-edit`,
-            `video-extend`, `video-analyze`, `character-animation`, `talking-avatar`, `lip-sync`,
+            `video-extend`, `video-analyze`, `character-animation`, `talking-avatar`, `audio-to-video` (generates a video synchronized to an input audio clip such as speech, singing or music, with an optional first-frame image), `lip-sync`,
             `video-to-audio` (returns the same video with a generated sound track), `frame-interpolation`
             (returns the same video at twice its frame rate, same length and audio), `video-translate` (returns the
             same video dubbed into another language; some models also re-sync the lips or add a subtitle file as a
             `subtitle` asset), `layer-decomposition` (returns a base
             image plus transparent layers, see `TaskOutputAsset.layer`), `image-to-3d` (returns one textured 3D mesh as a
-            binary glTF `.glb` file, asset role `mesh`), `text-to-3d` (the same output, generated from a text prompt), `speech-to-text`, `realtime`, `realtime-transcription`, `audio-to-audio` (returns one
-            processed audio track, for example a speech recording with the noise removed), `chat`. New values
+            binary glTF `.glb` file, asset role `mesh`), `text-to-3d` (the same output, generated from a text prompt), `retexture` (takes an existing 3D model in `mesh_url` plus reference images and returns the same mesh with new textures as a `.glb`, asset role `mesh`), `rig` (adds a skeleton to an existing 3D model in `mesh_url`; returns `.glb` or `.fbx`, asset role `mesh`), `animate` (rigs the model and applies preset motions from `animations`, one named clip per motion), `convert` (rewrites an existing 3D model as `.glb`, `.fbx` or `.stl`, keeping skeleton and animation), `speech-to-text`, `realtime`, `realtime-transcription`, `audio-to-audio` (returns one
+            processed audio track, for example a speech recording with the noise removed), `audio-separation` (splits a
+            mixed song in `audio_url` into parallel `audio` assets, each labelled with `TaskOutputAsset.stem`),
+            `audio-cover` (re-arranges and re-sings the song in `audio_url` in the style described by the prompt, keeping
+            its melody; returns new full songs), `audio-extend` (keeps the song in `audio_url` up to `extend_at_seconds`
+            and writes new music after it; each returned song is the whole extended track), `audio-inpaint` (regenerates
+            only the section between `start_seconds` and `end_seconds`, singing `lyrics` there while `full_lyrics` carries
+            the whole song's words, and returns the whole song), `chat`. New values
             appear as models are added, so treat the set as open.
         async: { type: boolean }
         mature:
@@ -2535,7 +2922,7 @@ components:
           description: Closed capability and licensing vocabulary; clients should ignore unknown future IDs.
           items:
             type: string
-            enum: [commercial_use, no_watermark, commercial_restricted, reference_input, audio_output, streaming, fast_tier, high_resolution, long_context, mature_capable, policy_unrestricted, policy_borderline]
+            enum: [commercial_use, no_watermark, commercial_restricted, reference_input, audio_output, streaming, fast_tier, high_resolution, long_context, mature_capable, policy_unrestricted, policy_borderline, unmoderated_coming_soon]
         relatedModels:
           type: array
           description: Curated model identifiers suitable for alternatives or workflow steps.
@@ -2724,8 +3111,8 @@ components:
       required: [contentType, bytes]
       additionalProperties: false
       properties:
-        contentType: { type: string, enum: [image/jpeg, image/png, image/webp, image/gif, video/mp4, video/webm, audio/mpeg, audio/wav, application/pdf, application/msword, application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/vnd.ms-excel, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-powerpoint, application/vnd.openxmlformats-officedocument.presentationml.presentation, application/vnd.apple.keynote, application/vnd.apple.pages, application/vnd.apple.numbers, text/plain, text/markdown, application/octet-stream] }
-        bytes: { type: integer, minimum: 1, maximum: 2147483648, description: 'Images are limited to 10 MiB; supported audio/video and documents to 90 MiB; LoRA weights (application/octet-stream, a .safetensors file) to 2 GiB.' }
+        contentType: { type: string, enum: [image/jpeg, image/png, image/webp, image/gif, video/mp4, video/webm, audio/mpeg, audio/wav, application/pdf, application/msword, application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/vnd.ms-excel, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-powerpoint, application/vnd.openxmlformats-officedocument.presentationml.presentation, application/vnd.apple.keynote, application/vnd.apple.pages, application/vnd.apple.numbers, text/plain, text/markdown, application/octet-stream, model/gltf-binary, model/x-fbx, model/obj, model/stl] }
+        bytes: { type: integer, minimum: 1, maximum: 2147483648, description: 'Images are limited to 10 MiB; supported audio/video, documents and 3D models to 90 MiB; LoRA weights (application/octet-stream, a .safetensors file) to 2 GiB.' }
     UploadURLResponse:
       type: object
       required: [fileId, key, uploadUrl, method, headers, expiresAt, maxBytes]
@@ -2753,7 +3140,7 @@ components:
         fileId: { type: string, pattern: '^fil_' }
         status: { type: string, const: ready }
         bytes: { type: integer, minimum: 1 }
-        contentType: { type: string, enum: [image/jpeg, image/png, image/webp, image/gif, video/mp4, video/webm, audio/mpeg, audio/wav, application/pdf, application/msword, application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/vnd.ms-excel, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-powerpoint, application/vnd.openxmlformats-officedocument.presentationml.presentation, application/vnd.apple.keynote, application/vnd.apple.pages, application/vnd.apple.numbers, text/plain, text/markdown] }
+        contentType: { type: string, enum: [image/jpeg, image/png, image/webp, image/gif, video/mp4, video/webm, audio/mpeg, audio/wav, application/pdf, application/msword, application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/vnd.ms-excel, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-powerpoint, application/vnd.openxmlformats-officedocument.presentationml.presentation, application/vnd.apple.keynote, application/vnd.apple.pages, application/vnd.apple.numbers, text/plain, text/markdown, model/gltf-binary, model/x-fbx, model/obj, model/stl] }
         sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
         uri: { type: string, pattern: '^spicy://f/fil_' }
         expiresAt: { type: string, format: date-time }
@@ -2769,6 +3156,96 @@ components:
             code: { type: integer, const: 200 }
             msg: { type: string, const: success }
             data: { $ref: '#/components/schemas/FileCommitResponse' }
+    WorkflowStepSpec:
+      type: object
+      required: [index, key, title, description, model]
+      properties:
+        index: { type: integer }
+        key: { type: string }
+        title: { type: string }
+        description: { type: string }
+        model: { type: string }
+    WorkflowPreset:
+      type: object
+      required: [id, name, description, category, billingSummary, inputSchema, steps]
+      properties:
+        id: { type: string, enum: [image-to-video-hd, image-to-4k-upscale, video-extend-hd] }
+        name: { type: string }
+        description: { type: string }
+        category: { type: string }
+        billingSummary: { type: string }
+        inputSchema: { type: object }
+        steps:
+          type: array
+          items: { $ref: '#/components/schemas/WorkflowStepSpec' }
+    WorkflowListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/WorkflowPreset' }
+    WorkflowRunRequest:
+      type: object
+      required: [preset, input]
+      properties:
+        preset: { type: string, enum: [image-to-video-hd, image-to-4k-upscale, video-extend-hd] }
+        input: { type: object }
+    WorkflowStepState:
+      type: object
+      required: [index, key, title, model, state, settled]
+      properties:
+        index: { type: integer }
+        key: { type: string }
+        title: { type: string }
+        model: { type: string }
+        state: { type: string, enum: [pending, queued, running, succeeded, failed, expired, canceled, skipped] }
+        taskId: { type: string }
+        estimatedCost: { type: string }
+        actualCost: { type: string }
+        settled: { type: boolean }
+        errorCode: { type: string }
+        errorMessage: { type: string }
+        output: { type: object }
+        startedAt: { type: string, format: date-time }
+        completedAt: { type: string, format: date-time }
+    WorkflowRunResponse:
+      type: object
+      required: [workflowId, preset, state, currentStep, totalSteps, totalCost, steps, createdAt, updatedAt]
+      properties:
+        workflowId: { type: string }
+        preset: { type: string }
+        state: { type: string, enum: [queued, running, succeeded, failed] }
+        currentStep: { type: integer }
+        totalSteps: { type: integer }
+        totalCost: { type: string }
+        errorCode: { type: string }
+        errorMessage: { type: string }
+        steps:
+          type: array
+          items: { $ref: '#/components/schemas/WorkflowStepState' }
+        output: { type: object }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        completedAt: { type: string, format: date-time }
+    WorkflowListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/EnvelopeBase'
+        - type: object
+          required: [data]
+          properties:
+            code: { type: integer, const: 200 }
+            msg: { type: string, const: success }
+            data: { $ref: '#/components/schemas/WorkflowListResponse' }
+    WorkflowRunEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/EnvelopeBase'
+        - type: object
+          required: [data]
+          properties:
+            code: { type: integer, const: 200 }
+            msg: { type: string, const: success }
+            data: { $ref: '#/components/schemas/WorkflowRunResponse' }
     LoraImportRequest:
       type: object
       required: [url]
@@ -2783,12 +3260,14 @@ components:
       properties:
         taskId: { type: string, minLength: 1 }
         key: { type: string, description: Optional output key; empty selects the first output. }
+        download: { type: boolean, description: When true, sign the URL with Content-Disposition attachment and a model-named filename. }
     DownloadURLResponse:
       type: object
       required: [key, url, expiresAt]
       properties:
         key: { type: string }
         url: { type: string, format: uri }
+        filename: { type: string, description: Attachment filename included in Content-Disposition when requested with download=true. }
         expiresAt: { type: string, format: date-time }
     DownloadURLEnvelope:
       allOf:
@@ -2855,6 +3334,9 @@ components:
           oneOf:
             - $ref: '#/components/schemas/Asset'
             - type: 'null'
+        voiceAssetId: { type: string, description: Optional audio asset id bound as the character's voice sample. }
+        voiceAsset: { $ref: '#/components/schemas/Asset' }
+        voicePresetId: { type: string, description: Optional preset voice name bound as the character's voice. }
         assets: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/Asset' }, description: The character's images in order. }
         count: { type: integer, minimum: 0, maximum: 100 }
         createdAt: { type: string, format: date-time }

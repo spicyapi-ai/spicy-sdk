@@ -36,9 +36,11 @@ everything:
 | Try a failed task again, as a new task                         | `retryTask`                                                        | **Yes**            |
 | List the tasks created with the current key                    | `listTasks`                                                        | No                 |
 | Check your balance, or what the current key spent              | `getBalance` / `getUsage`                                          | No                 |
-| Upload a local image, video, audio or document file            | `uploadFile` / `uploadBytes` / `uploadBase64`                      | No                 |
+| Upload a local image, video, audio, 3D mesh or document file   | `uploadFile` / `uploadBytes` / `uploadBase64`                      | No                 |
 | Upload in separate steps (ticket, PUT, commit)                 | `createUploadUrl` / `commitUploadedFile`                           | No                 |
-| Get a fresh download link for a result                         | `createDownloadUrl`                                                | No                 |
+| Get a fresh download link (or attachment link) for a result    | `createDownloadUrl`                                                | No                 |
+| List official multi-step preset workflows                      | `listWorkflows`                                                    | No                 |
+| Run a managed preset workflow, or poll until it finishes       | `runWorkflow` / `getWorkflow` / `waitForWorkflow`                  | **Yes** (`runWorkflow`) |
 | Destroy a finished task's stored files and prompt              | `purgeTask`                                                        | No (and no refund) |
 | Keep a file for later requests in your asset library           | `assets.create` / `assets.uploadFile`                              | No                 |
 | Find, rename or delete saved assets; check your storage plan   | `assets.list` / `assets.update` / `assets.delete` / `assets.usage` | No                 |
@@ -255,11 +257,12 @@ immediately.
 | `now`, `random`, `sleep` | —                                                           | Test hooks for the clock, jitter and pauses                                                                           |
 
 **Automatic retries.** Reads (`getStatus`, `listModels`, `getModel`, `getTask`, `listTasks`,
-`getBalance`, `getUsage`) and `quoteTask`, `purgeTask` and `commitUploadedFile` are retried
-automatically. `createTask`, `run` and `retryTask` are retried **only when you pass an
-`idempotencyKey`**, so a retry can never create a second task. `createUploadUrl`, the storage upload
-and `createDownloadUrl` are not retried. Every method accepts `signal` (an `AbortSignal`); aborting
-stops your request or wait, never an accepted task. API responses larger than 4 MiB are refused.
+`listWorkflows`, `getWorkflow`, `getBalance`, `getUsage`) and `quoteTask`, `purgeTask` and
+`commitUploadedFile` are retried automatically. `createTask`, `run`, `retryTask` and `runWorkflow`
+are retried **only when you pass an `idempotencyKey`**, so a retry can never create a second task or
+workflow run. `createUploadUrl`, the storage upload and `createDownloadUrl` are not retried. Every
+method accepts `signal` (an `AbortSignal`); aborting stops your request or wait, never an accepted
+task or workflow. API responses larger than 4 MiB are refused.
 
 ### Methods
 
@@ -279,15 +282,19 @@ stops your request or wait, never an accepted task. API responses larger than 4 
 | `getUsage({ from, to })`                                                                          | `totalCalls`, `totalSpend`, `days[]`, `models[]` for the current key                                                                  | No           |
 | `uploadFile(path)` / `uploadBytes(data, { contentType })` / `uploadBase64(value)`                 | `uri` (`spicy://`, valid one day), `expiresAt`, `bytes`, `contentType`, `sha256`                                                      | No           |
 | `createUploadUrl(contentType, bytes)` / `commitUploadedFile(fileId)`                              | Upload ticket, then the committed file with its `uri`                                                                                 | No           |
-| `createDownloadUrl(taskId, key?)`                                                                 | `key`, `url`, `expiresAt` (about 20 minutes)                                                                                          | No           |
+| `createDownloadUrl(taskId, key?, { download })`                                                   | `key`, `url`, `expiresAt` (about 20 minutes), optional `filename` when `download: true`                                               | No           |
+| `listWorkflows()`                                                                                 | `{ items }`; official managed preset workflows with `id`, `inputSchema`, `steps` and `billingSummary`                                 | No           |
+| `runWorkflow({ preset, input }, { idempotencyKey, retentionSeconds })`                            | `workflowId`, `preset`, `state`, `currentStep`, `totalSteps`, `steps[]`, `totalCost`                                                  | **Yes**      |
+| `getWorkflow(workflowId)` / `waitForWorkflow(workflowId, { timeoutMs, intervalMs, onUpdate })`    | Current or finished workflow run; polling advances subsequent steps automatically                                                     | No           |
 | `purgeTask(taskId)`                                                                               | `contentState`, `purgedAt`, `billingRetained: true`, `mediaDeletionPending`                                                           | No           |
 
 `uploadFile` detects the type from the extension: `.jpg`, `.jpeg`, `.png`, `.webp`, `.gif`, `.mp4`,
-`.webm`, `.mp3` and `.wav` for media, and `.pdf`, `.doc`, `.docx`, `.xls`, `.xlsx`, `.ppt`, `.pptx`,
-`.key`, `.pages`, `.numbers`, `.txt` and `.md` for reference documents, and `.safetensors` for LoRA
-weights (`loras[].path`). For other names pass `contentType`; otherwise it throws a `TypeError` that
-lists every supported extension. Images may be up to 10 MiB; audio, video and documents up to 90
-MiB; LoRA weights up to 2 GiB.
+`.webm`, `.mp3` and `.wav` for media, `.pdf`, `.doc`, `.docx`, `.xls`, `.xlsx`, `.ppt`, `.pptx`,
+`.key`, `.pages`, `.numbers`, `.txt` and `.md` for reference documents, `.glb`, `.fbx`, `.obj` and
+`.stl` for 3D meshes (`mesh_url`), and `.safetensors` for LoRA weights (`loras[].path`). For other
+names pass `contentType`; otherwise it throws a `TypeError` that lists every supported extension.
+Images may be up to 10 MiB; audio, video, documents and 3D meshes up to 90 MiB; LoRA weights up to 2
+GiB.
 
 `createTask` and `run` accept `retentionSeconds`, sent as `X-Spicy-Retention`, to shorten how long
 that one task's generated media, result payload, prompt and other input text are kept; billing
@@ -332,6 +339,7 @@ A failed **call** throws. A failed **task** does not: `run` and `waitForTask` re
 | `SpicyTransportError`           | No usable response: network failure or a response over 4 MiB                    | `cause`                                                                                                                                       |
 | `SpicyTimeoutError`             | One request exceeded `timeoutMs` or `uploadTimeoutMs` (a `SpicyTransportError`) | `timeoutMs`                                                                                                                                   |
 | `SpicyWaitTimeoutError`         | `run` or `waitForTask` ran out of time. **The task is still running**           | `taskId`, `timeoutMs`, `lastTask`                                                                                                             |
+| `SpicyWorkflowWaitTimeoutError` | `waitForWorkflow` ran out of time. **The workflow run is still active**         | `workflowId`, `timeoutMs`, `lastWorkflow`                                                                                                     |
 | `SpicyUploadError`              | Storage rejected the uploaded bytes, or the file exceeds the ticket limit       | `status`                                                                                                                                      |
 | `SpicyWebhookVerificationError` | A webhook failed verification                                                   | `reason`                                                                                                                                      |
 | `TypeError`                     | Invalid call: no key, an option out of range, an empty ID. Nothing was sent     | `message`                                                                                                                                     |
@@ -342,9 +350,9 @@ not match their upload ticket, `40004` no deployment can serve this parameter co
 problem, `40201` balance too low, `40202` spend cap reached, `40301` key may not use this model,
 `40310` the account's email address is not verified yet (open the verification link; the key starts
 working as soon as it is verified, with no change on your side), `40901` quote expired or price
-changed (quote again), `429` too many requests (wait `retryAfterSeconds`), `503` a dependency is
-temporarily unavailable, `50301` model unavailable right now, `50302` a synchronous generation
-failed upstream and was refunded.
+changed (quote again), `429` too many requests and `42901` account concurrency limit reached (wait
+`retryAfterSeconds`), `503` a dependency is temporarily unavailable, `50301` model unavailable right
+now, `50302` a synchronous generation failed upstream and was refunded.
 
 The four codes that need a specific move rather than a plain retry:
 
@@ -450,6 +458,8 @@ specifies. Uploading is optional:
 - Reference documents (PDF, Word, Excel, PowerPoint, Keynote, Pages, Numbers, plain text and
   Markdown) upload the same way, for models whose schema declares a document field such as
   `reference_file_url`.
+- 3D meshes (`.glb`, `.fbx`, `.obj`, `.stl`, up to 90 MiB) upload the same way for models whose
+  schema declares `mesh_url`.
 - Image fields also accept your own persona images as `spicy://p/<assetId>`. You create them in the
   console, and only API keys created in your personal workspace can use them.
 - Small schema-declared image fields accept Data URIs directly in `input` (1 MiB decoded per image,
@@ -468,10 +478,20 @@ Use the image field name the model's schema actually declares.
 
 `getTask` and `waitForTask` return ready media in `output.assets` — `url`, `expiresAt`, MIME, and
 available dimensions, duration and byte count. Download `asset.url` directly **without forwarding
-`SPICY_API_KEY`**; no separate `createDownloadUrl` call is needed. `pending` assets need another
-poll; `unavailable` assets are gone and must be generated again. URLs normally last 20 minutes,
-inside the 14-day result retention window; poll again to refresh one. See the
-[media guide](https://docs.spicyapi.ai/docs/media).
+`SPICY_API_KEY`**; no separate `createDownloadUrl` call is needed. When you want a browser-triggered
+file download with a sanitized filename (`Content-Disposition: attachment`), request an attachment
+ticket with `createDownloadUrl`:
+
+```js
+const ticket = await client.createDownloadUrl(task.taskId, { download: true });
+// Or pass a specific output key:
+// const ticket = await client.createDownloadUrl(task.taskId, asset.key, { download: true });
+console.log(ticket.url, ticket.filename, ticket.expiresAt);
+```
+
+`pending` assets need another poll; `unavailable` assets are gone and must be generated again. URLs
+normally last 20 minutes, inside the 14-day result retention window; poll again to refresh one. See
+the [media guide](https://docs.spicyapi.ai/docs/media).
 
 Not every task hands back a file. A task can also answer in `output.text` — audio transcription is
 the clearest case: it is an ordinary asynchronous media task, but what it produces is words. Read
@@ -482,18 +502,63 @@ seconds, timed `segments` (with speaker labels when the model reports them), and
 channel when multichannel transcription was requested.
 
 Embedding models return their vectors in `output.embeddings`: `inputTokens` and `data[]` with each
-input's `index` and `embedding` array, in input order.
+input's `index` and `embedding` array, in input order. Decision endpoints return typed per-question
+answers in `output.decision` (`TaskDecision`).
 
-Some assets are neither images nor video. Image-to-3D and text-to-3D models return one asset with
-`role: "mesh"`, a binary glTF `.glb` file (`mime` `model/gltf-binary`, textures embedded). Vector
-models return `image` assets with `mime` `image/svg+xml`. Video translation can add a `subtitle`
-asset (an `.srt` file), and video extension that joins the source clip returns the joined `video`
-first and the newly generated part as `segment`.
+Some assets are neither images nor video. Image-to-3D, text-to-3D and retexture models return one
+asset with `role: "mesh"`, a binary glTF `.glb` file (`mime` `model/gltf-binary`, textures
+embedded); rig, animate and convert endpoints return a `mesh` asset as `.glb`, `.fbx` or `.stl`.
+Vector models return `image` assets with `mime` `image/svg+xml`. Audio stem separation
+(`audio-separation`) labels each parallel `audio` asset with `stem`. Video translation can add a
+`subtitle` asset (an `.srt` file), and video extension that joins the source clip returns the joined
+`video` first and the newly generated part as `segment`.
 
 Layer decomposition results put a `layer` object on each asset (`TaskOutputAsset`). The first asset
 is the base image with `zIndex` 0; every other asset is a transparent PNG layer. Stack them by
 ascending `zIndex`, placing each one inside its `boundingBox` (`[x1, y1, x2, y2]` in base-image
 pixels) when the model reports one.
+
+## Managed preset workflows
+
+Managed preset workflows chain multiple official models server-side (for example, editing an image
+and animating it into video, or upscaling to 4K) while billing each step independently as a standard
+task. Subsequent steps are created only after the previous step succeeds with ready outputs; if a
+step fails, remaining steps are skipped and never charged.
+
+```js
+import { randomUUID } from "node:crypto";
+import { SpicyClient } from "@spicyapi/sdk";
+
+const client = new SpicyClient();
+
+// Discover official presets, their inputSchema and step models.
+const { items: presets } = await client.listWorkflows();
+console.log(presets.map((preset) => preset.id));
+
+// Start a workflow run; pass idempotencyKey to make retries safe, and optional retentionSeconds.
+const accepted = await client.runWorkflow(
+  {
+    preset: "image-to-4k-upscale",
+    input: {
+      image_url: "https://example.com/photo.png",
+      prompt: "Enhance portrait lighting and preserve fine texture",
+    },
+  },
+  { idempotencyKey: randomUUID(), retentionSeconds: 3600 },
+);
+
+// Poll until the workflow finishes (each poll advances pending steps automatically).
+const finished = await client.waitForWorkflow(accepted.workflowId, {
+  timeoutMs: 15 * 60_000,
+  onUpdate: (run) => console.log(`Step ${run.currentStep + 1}/${run.totalSteps}: ${run.state}`),
+});
+
+if (finished.state === "succeeded") {
+  console.log("Final output:", finished.output?.assets?.[0]?.url, "Total cost:", finished.totalCost);
+} else {
+  console.log("Workflow failed:", finished.errorCode, finished.errorMessage);
+}
+```
 
 ## Asset library
 
@@ -656,6 +721,13 @@ your receiver locally. A complete receiver built on `node:http` is in the
 [SDK guide](https://docs.spicyapi.ai/docs/sdk); the signing algorithm for other languages is in the
 [webhooks guide](https://docs.spicyapi.ai/docs/webhooks).
 
+In addition to per-task completion callbacks, webhook endpoints configured on the console's
+[Webhooks page](https://spicyapi.ai/console/webhooks) can subscribe to the account-level
+`balance.low` event. When your available balance drops below your configured low-balance alert
+threshold, SpicyAPI fans out one `balance.low` delivery per low-balance episode with
+`{ id, type: "balance.low", created, apiVersion, data: { object: { balanceUsd, thresholdUsd, currency } } }`
+to each enabled endpoint subscribed to that event.
+
 ## Task history
 
 `listTasks` reads one page of metadata for the current API key. It does not fetch each task's
@@ -749,11 +821,12 @@ Keep the official client you already use and point its base URL at SpicyAPI; val
 availability are identical across the four. This SDK stays with asynchronous media tasks on purpose,
 so there is no chat method to look for here.
 
-Embedding, speech and realtime models have OpenAI-compatible routes as well: `POST /v1/embeddings`
-returns vectors in OpenAI's shape, `POST /v1/audio/speech` returns the audio bytes, and
-`wss://api.spicyapi.ai/v1/realtime` is a server-side WebSocket for live voice and live
-transcription. Each response carries `X-Spicy-Task-Id`, and every turn is an ordinary settled task.
-See the [realtime guide](https://docs.spicyapi.ai/docs/realtime-audio).
+Embedding, image, speech and realtime models have OpenAI-compatible routes as well:
+`POST /v1/embeddings` returns vectors in OpenAI's shape, `POST /v1/images/generations` and
+`POST /v1/images/edits` provide synchronous OpenAI Images compatibility, `POST /v1/audio/speech`
+returns the audio bytes, and `wss://api.spicyapi.ai/v1/realtime` is a server-side WebSocket for live
+voice and live transcription. Each response carries `X-Spicy-Task-Id`, and every turn is an ordinary
+settled task. See the [realtime guide](https://docs.spicyapi.ai/docs/realtime-audio).
 
 See the [complete compatibility guide](https://docs.spicyapi.ai/docs/quotes-and-compatibility) and
 the [official JavaScript client](https://github.com/openai/openai-node).

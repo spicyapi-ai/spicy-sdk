@@ -14,11 +14,13 @@ import {
   SpicyTransportError,
   SpicyUploadError,
   SpicyWaitTimeoutError,
+  SpicyWorkflowWaitTimeoutError,
 } from "./errors.js";
 import type {
   ApiModel,
   Balance,
   BillableRequestOptions,
+  CreateDownloadUrlOptions,
   CreateTaskInput,
   CreateTaskOptions,
   CreateTaskResult,
@@ -31,6 +33,8 @@ import type {
   PurgeTaskResult,
   RequestOptions,
   RunTaskOptions,
+  RunWorkflowInput,
+  RunWorkflowOptions,
   RetryTaskResult,
   ServiceStatus,
   SpicyClientOptions,
@@ -44,6 +48,9 @@ import type {
   UsageOptions,
   UsageReport,
   WaitForTaskOptions,
+  WaitForWorkflowOptions,
+  WorkflowList,
+  WorkflowRun,
 } from "./types.js";
 
 export const DEFAULT_API_BASE_URL = "https://api.spicyapi.ai/api/v1";
@@ -86,6 +93,7 @@ interface RequestConfiguration {
 }
 
 const TERMINAL_STATES = new Set(["succeeded", "failed", "canceled", "expired"]);
+const WORKFLOW_TERMINAL_STATES = new Set(["succeeded", "failed"]);
 
 /**
  * Whether this task has reached a terminal state and will not change again.
@@ -97,6 +105,11 @@ const TERMINAL_STATES = new Set(["succeeded", "failed", "canceled", "expired"]);
  */
 export function isTerminal(task: { state?: string }): boolean {
   return task.state !== undefined && TERMINAL_STATES.has(task.state);
+}
+
+/** Whether a managed preset workflow run has reached a terminal state (`succeeded` or `failed`). */
+export function isTerminalWorkflow(workflow: { state?: string }): boolean {
+  return workflow.state !== undefined && WORKFLOW_TERMINAL_STATES.has(workflow.state);
 }
 const RETRYABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 const CONTENT_TYPES_BY_EXTENSION = {
@@ -124,6 +137,11 @@ const CONTENT_TYPES_BY_EXTENSION = {
   ".md": "text/markdown",
   // LoRA weights, for `loras[].path`; commit checks that the file is a complete safetensors file.
   ".safetensors": "application/octet-stream",
+  // 3D models for retexture, rig, animate and convert endpoints (`mesh_url`), up to 90 MiB.
+  ".glb": "model/gltf-binary",
+  ".fbx": "model/x-fbx",
+  ".obj": "model/obj",
+  ".stl": "model/stl",
 } as const satisfies Record<string, UploadContentType>;
 
 /* Fails to compile when the contract accepts an upload type that no extension maps to. The upload
@@ -201,7 +219,7 @@ function defaultSleep(milliseconds: number, signal?: AbortSignal): Promise<void>
   });
 }
 
-function waitSettings(options: WaitForTaskOptions) {
+function waitSettings(options: { intervalMs?: number; timeoutMs?: number }) {
   const intervalMs = options.intervalMs ?? DEFAULT_WAIT_INTERVAL_MS;
   const timeoutMs = options.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS;
   if (!Number.isInteger(intervalMs) || intervalMs < 100 || intervalMs > 60_000) {
@@ -613,6 +631,92 @@ export class SpicyClient {
     }
   }
 
+  listWorkflows(options: RequestOptions = {}): Promise<WorkflowList> {
+    return this.apiRequest<WorkflowList>("GET", "/workflows", {
+      retryable: true,
+      signal: options.signal,
+    });
+  }
+
+  /**
+   * Starts a managed preset workflow run and queues its first step as a standard generation task.
+   * Subsequent steps are created as you poll with {@link getWorkflow} or {@link waitForWorkflow}.
+   */
+  runWorkflow(payload: RunWorkflowInput, options: RunWorkflowOptions = {}): Promise<WorkflowRun> {
+    const idempotency = this.idempotencyHeaders(options.idempotencyKey);
+    const retention = retentionHeaders(options.retentionSeconds);
+    const headers =
+      idempotency === undefined && retention === undefined
+        ? undefined
+        : { ...idempotency, ...retention };
+    return this.apiRequest<WorkflowRun>("POST", "/workflows/run", {
+      body: {
+        preset: requireIdentifier(payload.preset, "preset"),
+        input: payload.input,
+      },
+      headers,
+      // Only the idempotency key decides retryability: a retention header does not make a resend
+      // safe.
+      retryable: idempotency !== undefined,
+      signal: options.signal,
+    });
+  }
+
+  /**
+   * Reads a managed workflow run's current state and idempotently advances to the next step once
+   * the active step succeeds with ready outputs.
+   */
+  getWorkflow(workflowId: string, options: RequestOptions = {}): Promise<WorkflowRun> {
+    const id = encodeURIComponent(requireIdentifier(workflowId, "workflowId"));
+    return this.apiRequest<WorkflowRun>("GET", `/workflows/${id}`, {
+      retryable: true,
+      signal: options.signal,
+    });
+  }
+
+  async waitForWorkflow(
+    workflowId: string,
+    options: WaitForWorkflowOptions = {},
+  ): Promise<WorkflowRun> {
+    const id = requireIdentifier(workflowId, "workflowId");
+    const { intervalMs, timeoutMs } = waitSettings(options);
+    const startedAt = this.now();
+    let lastWorkflow: WorkflowRun | undefined;
+    let attempt = 0;
+    const deadline = deadlineSignal(
+      timeoutMs,
+      options.signal,
+      () => new SpicyWorkflowWaitTimeoutError(id, timeoutMs, lastWorkflow),
+    );
+    try {
+      while (this.now() - startedAt < timeoutMs) {
+        lastWorkflow = await this.getWorkflow(id, { signal: deadline.signal });
+        if (options.onUpdate) {
+          const workflow = lastWorkflow;
+          await waitForCallback(() => options.onUpdate!(workflow), deadline.signal);
+        }
+        deadline.signal.throwIfAborted();
+        const pending =
+          lastWorkflow.state === "succeeded" &&
+          lastWorkflow.output?.assets?.some((asset) => asset.pending && !asset.unavailable);
+        if (WORKFLOW_TERMINAL_STATES.has(lastWorkflow.state) && !pending) return lastWorkflow;
+        const remaining = timeoutMs - (this.now() - startedAt);
+        if (remaining <= 0) break;
+        const delay =
+          options.intervalMs === undefined
+            ? Math.min(
+                10_000,
+                Math.round(intervalMs * 1.5 ** Math.min(attempt++, 5) * (1 + this.random() * 0.2)),
+              )
+            : intervalMs;
+        await this.sleep(Math.min(delay, remaining), deadline.signal);
+      }
+      throw new SpicyWorkflowWaitTimeoutError(id, timeoutMs, lastWorkflow);
+    } finally {
+      deadline.dispose();
+    }
+  }
+
   createUploadUrl(
     contentType: UploadContentType,
     bytes: number,
@@ -672,13 +776,28 @@ export class SpicyClient {
 
   createDownloadUrl(
     taskId: string,
-    key?: string,
-    options: RequestOptions = {},
+    options?: CreateDownloadUrlOptions,
+  ): Promise<DownloadTicket>;
+  createDownloadUrl(
+    taskId: string,
+    key: string | undefined,
+    options?: CreateDownloadUrlOptions,
+  ): Promise<DownloadTicket>;
+  createDownloadUrl(
+    taskId: string,
+    keyOrOptions?: string | CreateDownloadUrlOptions,
+    maybeOptions?: CreateDownloadUrlOptions,
   ): Promise<DownloadTicket> {
+    const key = typeof keyOrOptions === "string" ? keyOrOptions : undefined;
+    const options =
+      typeof keyOrOptions === "object" && keyOrOptions !== null
+        ? keyOrOptions
+        : (maybeOptions ?? {});
     return this.apiRequest<DownloadTicket>("POST", "/common/download-url", {
       body: {
         taskId: requireIdentifier(taskId, "taskId"),
         ...(key === undefined ? {} : { key }),
+        ...(options.download === undefined ? {} : { download: options.download }),
       },
       signal: options.signal,
     });

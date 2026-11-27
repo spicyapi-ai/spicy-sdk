@@ -18,6 +18,8 @@ export type TaskOutputAsset = components["schemas"]["TaskOutputAsset"];
 export type TaskTranscript = components["schemas"]["TaskTranscript"];
 /** Vectors that embedding models return in `output.embeddings`, in input order. */
 export type TaskEmbeddings = NonNullable<components["schemas"]["TaskOutput"]["embeddings"]>;
+/** Structured per-question answers that decision endpoints return in `output.decision`. */
+export type TaskDecision = components["schemas"]["TaskDecision"];
 export type CreateTaskResult = components["schemas"]["CreateTaskResponse"];
 export type RetryTaskResult = components["schemas"]["RetryTaskResponse"];
 export type PurgeTaskResult = components["schemas"]["TaskPurgeResponse"];
@@ -309,4 +311,49 @@ export interface ListAssetCharactersOptions extends RequestOptions {
 export interface SaveAssetFileOptions extends UploadFileOptions {
   /** Defaults to the file's base name, cut to 80 characters. */
   name?: string | undefined;
+}
+
+export interface CreateDownloadUrlOptions extends RequestOptions {
+  /**
+   * When true, asks the server to sign the URL with `Content-Disposition: attachment` and a
+   * model-named filename (returned as `DownloadTicket.filename`).
+   */
+  download?: boolean | undefined;
+}
+
+export type WorkflowStepSpec = components["schemas"]["WorkflowStepSpec"];
+export type WorkflowPresetId = components["schemas"]["WorkflowPreset"]["id"] | (string & {});
+export type WorkflowPreset = Omit<components["schemas"]["WorkflowPreset"], "inputSchema"> & {
+  inputSchema: Record<string, unknown>;
+};
+export interface WorkflowList {
+  items: WorkflowPreset[];
+}
+export interface RunWorkflowInput {
+  preset: WorkflowPresetId;
+  input: Record<string, unknown>;
+}
+export type WorkflowState = components["schemas"]["WorkflowRunResponse"]["state"];
+export type WorkflowStepStatus = components["schemas"]["WorkflowStepState"]["state"];
+export type WorkflowStepState = Omit<components["schemas"]["WorkflowStepState"], "output"> & {
+  output?: components["schemas"]["TaskOutput"];
+};
+export type WorkflowRun = Omit<components["schemas"]["WorkflowRunResponse"], "steps" | "output"> & {
+  steps: WorkflowStepState[];
+  output?: components["schemas"]["TaskOutput"];
+};
+
+export interface RunWorkflowOptions extends BillableRequestOptions {
+  /**
+   * Retention for this workflow's generated media, result payloads, prompts and other input text,
+   * in whole seconds, sent as `X-Spicy-Retention` and propagated to each step task.
+   */
+  retentionSeconds?: number | undefined;
+}
+
+export interface WaitForWorkflowOptions extends RequestOptions {
+  /** Fixed interval when set; otherwise backs off from 2s up to 10s. */
+  intervalMs?: number;
+  timeoutMs?: number;
+  onUpdate?: ((workflow: WorkflowRun) => void | Promise<void>) | undefined;
 }

@@ -1,5 +1,5 @@
 import type { components } from "../generated/openapi.js";
-import type { TaskRecord } from "./types.js";
+import type { TaskRecord, WorkflowRun } from "./types.js";
 
 /** The reasons the bundled contract lists for a failure envelope's `data.reason`. */
 type ContractErrorReason = NonNullable<components["schemas"]["ErrorEnvelope"]["data"]>["reason"];
@@ -113,6 +113,20 @@ export class SpicyWaitTimeoutError extends Error {
     this.taskId = taskId;
     this.timeoutMs = timeoutMs;
     this.lastTask = lastTask;
+  }
+}
+
+export class SpicyWorkflowWaitTimeoutError extends Error {
+  readonly workflowId: string;
+  readonly timeoutMs: number;
+  readonly lastWorkflow: WorkflowRun | undefined;
+
+  constructor(workflowId: string, timeoutMs: number, lastWorkflow?: WorkflowRun) {
+    super(`workflow ${workflowId} did not reach a terminal state within ${timeoutMs}ms`);
+    this.name = "SpicyWorkflowWaitTimeoutError";
+    this.workflowId = workflowId;
+    this.timeoutMs = timeoutMs;
+    this.lastWorkflow = lastWorkflow;
   }
 }
 

@@ -24,6 +24,10 @@ const supported: Record<UploadContentType, true> = {
   "text/plain": true,
   "text/markdown": true,
   "application/octet-stream": true,
+  "model/gltf-binary": true,
+  "model/x-fbx": true,
+  "model/obj": true,
+  "model/stl": true,
 };
 
 // Large assets go through the direct-upload pipeline; the task JSON never carries a whole Base64
