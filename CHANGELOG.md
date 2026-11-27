@@ -1,5 +1,26 @@
 # @spicyapi/sdk
 
+## Unreleased (2026-11-27)
+
+### Minor Changes
+
+- Sync the bundled OpenAPI 3.1 contract and generated TypeScript types with the live public API,
+  including Managed Preset Workflows routes (`/api/v1/workflows`, `/api/v1/workflows/run`,
+  `/api/v1/workflows/{workflowId}`), OpenAI-compatible image endpoints (`/v1/images/generations`,
+  `/v1/images/edits`), structured decision outputs (`TaskDecision` on `output.decision`), audio stem
+  separation labels (`TaskOutputAsset.stem`), and business code `42901` (account concurrency limit).
+- Add 3D mesh upload support in `uploadFile` and `uploadBase64`: `.glb` (`model/gltf-binary`),
+  `.fbx` (`model/x-fbx`), `.obj` (`model/obj`), and `.stl` (`model/stl`), up to 90 MiB, for
+  `mesh_url` inputs on retexture, rig, animate, and convert endpoints.
+- Add `download: true` support to `createDownloadUrl` (`CreateDownloadUrlOptions`) to request
+  signed output URLs with `Content-Disposition: attachment` and a model-named `filename`.
+- Add typed Managed Preset Workflows helpers to `SpicyClient`: `listWorkflows`, `runWorkflow`,
+  `getWorkflow`, and `waitForWorkflow`, along with `isTerminalWorkflow`,
+  `SpicyWorkflowWaitTimeoutError`, and workflow types (`WorkflowPreset`, `WorkflowList`,
+  `RunWorkflowInput`, `RunWorkflowOptions`, `WorkflowRun`, `WorkflowStepState`,
+  `WaitForWorkflowOptions`).
+- Document the `balance.low` webhook event payload alongside v2 HMAC webhook verification.
+
 ## 0.9.1
 
 ### Patch Changes
